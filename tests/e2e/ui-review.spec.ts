@@ -16,11 +16,11 @@ for (const [name, hash] of shots) {
     await page.goto(hash);
     await page.waitForTimeout(1800);
     await page.screenshot({ path: `artifacts/screenshots/${name}-390.png`, fullPage: true });
-    await page.route('**/axe-inject.js', (r) => r.fulfill({ contentType: 'text/javascript', body: axeSource }));
-    await page.evaluate(async (src: string) => {
-      const el = document.createElement('script'); el.src = src; document.head.appendChild(el);
-      await new Promise((res, rej) => { el.onload = res; el.onerror = rej; });
-    }, 'axe-inject.js').catch(() => undefined);
+    // Inject via Runtime.evaluate (not a <script src>): the strict CSP
+    // (script-src 'self') blocks inline script elements, and the app's
+    // service worker intercepts requests so route fulfilment never fires.
+    // A string evaluate runs in page context regardless of CSP/SW.
+    await page.evaluate(axeSource);
     const results = await page.evaluate(async () => await (window as unknown as { axe: { run: (o: object) => Promise<{ violations: Array<{ id: string; impact: string | null; nodes: unknown[] }> }> } }).axe.run({}));
     const summary = results.violations.map((v: { id: string; impact: string | null; nodes: unknown[] }) => `${v.id} (${v.impact}): ${v.nodes.length} node(s)`).join('; ');
     test.info().annotations.push({ type: 'axe', description: `${name}: ${summary || 'no violations'}` });
