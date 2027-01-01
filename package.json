@@ -1,7 +1,7 @@
 {
   "name": "rejoin",
   "version": "0.1.0",
-  "description": "Rejoin — Miss the lesson, not the next one. Local-first catch-up pack builder (technical preview).",
+  "description": "Rejoin \u2014 Miss the lesson, not the next one. Local-first catch-up pack builder (technical preview).",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -47,5 +47,6 @@
     "typescript-eslint": "8.35.1",
     "vite": "7.0.0",
     "vitest": "3.2.4"
-  }
+  },
+  "main": "desktop/main.mjs"
 }
