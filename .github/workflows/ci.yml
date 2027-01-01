@@ -37,6 +37,7 @@ jobs:
         run: |
           npm run build:student
           node scripts/verify-build.mjs
+          npm run build:static
           node scripts/packaging-checks.mjs
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
