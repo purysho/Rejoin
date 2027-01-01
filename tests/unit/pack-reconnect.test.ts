@@ -115,7 +115,7 @@ async function makeResult(pack: StudentPack, answer = '6') {
     activityId: a.id, visited: true, skipped: false, help: false,
     ...(a.check && submitted.ok ? { check: { ...submitted.progress, checkId: a.check.id } } : {}),
   }));
-  return buildResult(pack, progress, '0.1.0', 'result_demo1');
+  return buildResult(pack, progress, '0.2.0', 'result_demo1');
 }
 
 describe('R01–R08 reconnect', () => {

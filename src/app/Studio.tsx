@@ -13,6 +13,9 @@ import { buildPack, validatePackShape, type StudentPack } from '../core/recover/
 import { parseAndVerifyResult, classifyImport, type StudentResult } from '../core/reconnect/reconnect.js';
 import { parseAliasCsv, createBackup, parseBackup } from '../storage/backup.js';
 import { StudentPlayer, downloadText } from '../student/player.js';
+import { duplicateSnapshot, isDemoProjectId } from '../content/projects.js';
+import { approveCheck, approveRecipe, makeCheck, makeLesson, makeObjective, makeRecipe, type NewCheckInput } from '../content/create.js';
+import { STANDALONE_BUNDLE } from '../student/standaloneBundle.js';
 import type {
   ApprovedExcerpt, Check, Disposition, Edge, Lesson, Objective, PlanningRequest, Project, Recipe, Source, SourceUnit, Step, TeacherText,
 } from '../core/model/schemas.js';
@@ -77,6 +80,10 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [imported, setImported] = useState<Array<{ result: StudentResult; outcome: string }>>([]);
   const [showTeacherGuide, setShowTeacherGuide] = useState(false);
+  const undoStack = useRef<NonNullable<typeof state>[]>([]);
+  const [reviews, setReviews] = useState<Array<Record<string, unknown>>>([]);
+  const isDemo = isDemoProjectId(projectKey);
+  const readOnly = isDemo;
 
   useEffect(() => {
     let alive = true;
@@ -99,6 +106,10 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
       const planned = s.objectives.find((o) => s.lessons.find((l) => l.id === o.lessonId)?.instructionState === 'PLANNED');
       if (planned) setTargets([planned.id]);
       setMissed(s.lessons.filter((l) => l.instructionState === 'TAUGHT').map((l) => l.id));
+      if (a.listReviews) {
+        const rs = await a.listReviews(projectKey);
+        if (alive) setReviews(rs.filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null));
+      }
     })();
     return () => { alive = false; };
   }, [projectKey]);
@@ -120,10 +131,41 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
 
   const mutate = useCallback(async (fn: (s: NonNullable<typeof state>) => void, msg?: string): Promise<void> => {
     if (!state) return;
+    if (isDemoProjectId(state.project.id)) { setError('Demo templates are read-only. Create an editable copy to make changes.'); return; }
+    undoStack.current = [...undoStack.current.slice(-9), clone(state)];
     const next = clone(state);
     fn(next);
     if (await save(next) && msg) setMessage(msg);
   }, [state, save]);
+
+  const undoLast = useCallback(async (): Promise<void> => {
+    const prev = undoStack.current[undoStack.current.length - 1];
+    if (!prev || !adapter) return;
+    undoStack.current = undoStack.current.slice(0, -1);
+    const restored = clone(prev);
+    restored.project.revision = loadedRev;
+    if (await save(restored)) setMessage('Undone. The previous version was restored as a new revision.');
+  }, [adapter, loadedRev, save]);
+
+  const persistReview = useCallback(async (kind: string, payload: Record<string, unknown>): Promise<void> => {
+    if (!adapter || !state) return;
+    const review = { id: `rev-${newId().slice(0, 10)}`, projectId: state.project.id, kind, at: nowIso(), ...payload };
+    if (adapter.putReview) await adapter.putReview(state.project.id, review.id, review);
+    else await adapter.setSetting(`review:${review.id}`, JSON.stringify(review));
+    setReviews((rs) => [...rs, review]);
+  }, [adapter, state]);
+
+  const createEditableCopy = useCallback(async (): Promise<void> => {
+    if (!adapter || !state) return;
+    const existing = await adapter.listProjects();
+    void existing;
+    const copy = duplicateSnapshot(toSnapshot(state));
+    const r = await adapter.putProject(copy, 0);
+    if (r === 'conflict') { setError('Could not create the copy (a project with that ID already exists). Try again.'); return; }
+    const newIdValue = (copy.project as Project).id;
+    window.location.hash = `#/project/${newIdValue}`;
+    setMessage('Editable copy created.');
+  }, [adapter, state]);
 
   const graph = useMemo(() => state ? validateGraph(state.objectives, state.lessons, state.edges) : null, [state]);
   const fingerprint = useMemo(() => targets.slice().sort().join('+') + '|' + mode, [targets, mode]);
@@ -183,6 +225,7 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
 
   const importMaterial = useCallback(async (files: FileList | null, pasteText?: string): Promise<void> => {
     if (!state) return;
+    if (isDemoProjectId(state.project.id)) { setError('Demo templates are read-only. Create an editable copy to import material.'); return; }
     setError(null);
     const now = nowIso();
     const process = async (name: string, bytes: Uint8Array, kindHint: 'TEXT' | 'PDF' | 'PPTX' | 'PASTE'): Promise<void> => {
@@ -230,6 +273,7 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
 
   const approveExcerpt = useCallback(async (unit: SourceUnit, start: number, end: number, label: string): Promise<void> => {
     if (!state) return;
+    if (isDemoProjectId(state.project.id)) { setError('Demo templates are read-only. Create an editable copy to approve excerpts.'); return; }
     const v = validateExcerptSpan(unit.text, start, end);
     if (!v.ok) { setError(`That selection is not valid (${v.code}). Choose boundaries that do not split a character.`); return; }
     const source = state.sources.find((s) => s.id === unit.sourceId);
@@ -275,7 +319,23 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
     <div>
       <p className="eyebrow">Teacher studio</p>
       <h1>{p.title}</h1>
-      <p className="hint">Revision {p.revision} · {state.sources.length} source(s) · {state.lessons.length} lesson(s) · {state.objectives.length} objective(s)</p>
+      <p className="hint">Revision {p.revision} · {state.sources.length} source(s) · {state.lessons.length} lesson(s) · {state.objectives.length} objective(s){p.archived ? ' · archived' : ''}</p>
+      {readOnly && (
+        <div className="issue" role="status">
+          <strong>Demo template — read-only.</strong> Demo content is illustrative and cannot be changed here.
+          <p style={{ marginBottom: 0 }}><button type="button" onClick={() => void createEditableCopy()}>Create editable copy</button></p>
+        </div>
+      )}
+      {!readOnly && (
+        <div className="card" style={{ padding: '12px 16px' }}>
+          <ProjectMetaEditor title={p.title} description={p.description} archived={p.archived}
+            onRename={(title, description) => void mutate((s) => { s.project.title = title; s.project.description = description; s.project.updatedAt = nowIso(); }, 'Project details saved.')}
+            onArchive={(archived) => void mutate((s) => { s.project.archived = archived; }, archived ? 'Project archived. It stays in your library under “Show archived”.' : 'Project unarchived.')} />
+          <p style={{ marginBottom: 0 }}>
+            <button type="button" className="secondary" disabled={undoStack.current.length === 0} onClick={() => void undoLast()}>Undo last change</button>
+          </p>
+        </div>
+      )}
       <div className="tabs" role="tablist" aria-label="Project sections">
         {(['materials', 'lessons', 'plan', 'evidence'] as const).map((t) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? '' : 'secondary'} onClick={() => setTab(t)}>
@@ -289,7 +349,8 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
 
       {tab === 'materials' && (
         <section aria-label="Materials">
-          <div className="card">
+          {readOnly && <div className="card"><p className="hint">This demo template is read-only — use “Create editable copy” above to import your own material.</p></div>}
+          {!readOnly && (<div className="card">
             <h2>Add material</h2>
             <p className="hint">Paste text, or import a UTF-8 text file, PDF with selectable text, or PPTX slides (up to 50&nbsp;MB). Images, diagrams, animations and speaker notes are not captured — always check excerpts against the original. Only import material you have the right to use.</p>
             <label htmlFor="paste-text">Paste text</label>
@@ -301,14 +362,14 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
             <button type="button" className="secondary" onClick={() => fileRef.current?.click()}>Choose file…</button></p>
             <input ref={fileRef} type="file" accept=".txt,.md,.pdf,.pptx" hidden aria-label="Choose source file"
               onChange={(e) => { void importMaterial(e.target.files); e.target.value = ''; }} />
-          </div>
+          </div>)}
           {state.sources.map((src) => (
             <div className="card" key={src.id}>
               <h3>{src.displayName} <span className="badge">{src.kind}</span> <span className="badge">{src.parseStatus}</span></h3>
               <p className="hint">Parser {src.parserId} {src.parserVersion} · SHA-256 {src.rawSha256.slice(0, 12)}…</p>
               {src.warningCodes.length > 0 && <p className="issue">Warnings: {src.warningCodes.join(', ')}</p>}
               {state.sourceUnits.filter((u) => u.sourceId === src.id).map((u) => (
-                <UnitReview key={u.id} unit={u} onApprove={(a, b, label) => void approveExcerpt(u, a, b, label)} />
+                <UnitReview key={u.id} unit={u} readOnly={readOnly} onApprove={(a, b, label) => void approveExcerpt(u, a, b, label)} />
               ))}
             </div>
           ))}
@@ -316,13 +377,44 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
             <h2>Approved excerpts</h2>
             {state.excerpts.length === 0 && <p className="hint">None yet. Approve excerpts above; only approved text can appear in pupil packs.</p>}
             <ul>
-              {state.excerpts.map((e) => <li key={e.id}><strong>{e.publicSourceLabel}</strong> — “{e.excerptText.slice(0, 90)}{e.excerptText.length > 90 ? '…' : ''}”</li>)}
+              {state.excerpts.map((e) => (
+                <li key={e.id}>
+                  <strong>{e.publicSourceLabel}</strong> — “{e.excerptText.slice(0, 90)}{e.excerptText.length > 90 ? '…' : ''}”
+                  {!readOnly && (<>
+                    {' '}<button type="button" className="secondary" onClick={() => void mutate((s) => {
+                      const t = s.excerpts.find((x) => x.id === e.id)!;
+                      t.approved = !t.approved; t.revision += 1; t.modifiedAt = nowIso();
+                      if (!t.approved) {
+                        for (const r of s.recipes) {
+                          if (r.requiredSteps.some((st) => st.excerptRefs.includes(e.id)) || r.optionalSteps.some((st) => st.excerptRefs.includes(e.id))) {
+                            r.approvedRevision = null; r.reviewedAt = null; r.revision += 1; r.modifiedAt = nowIso();
+                          }
+                        }
+                      }
+                    }, e.approved ? 'Excerpt unapproved. Recipes using it were unapproved too (they now count as incomplete).' : 'Excerpt re-approved.')}>{e.approved ? 'Unapprove' : 'Approve'}</button>
+                    {' '}<button type="button" className="danger" onClick={() => {
+                      if (window.confirm('Remove this approved excerpt? Recipes that use it will be unapproved. This cannot be undone without Undo.')) {
+                        void mutate((s) => {
+                          s.excerpts = s.excerpts.filter((x) => x.id !== e.id);
+                          for (const r of s.recipes) {
+                            let touched = false;
+                            for (const st of [...r.requiredSteps, ...r.optionalSteps]) {
+                              if (st.excerptRefs.includes(e.id)) { st.excerptRefs = st.excerptRefs.filter((id) => id !== e.id); touched = true; }
+                            }
+                            if (touched) { r.approvedRevision = null; r.reviewedAt = null; r.revision += 1; r.modifiedAt = nowIso(); }
+                          }
+                        }, 'Excerpt removed. Recipes that used it were unapproved.');
+                      }
+                    }}>Remove</button>
+                  </>)}
+                </li>
+              ))}
             </ul>
           </div>
           <div className="card">
             <h2>Teacher explanations</h2>
             <p className="hint">Add your own explanation text. It is labelled “Teacher explanation” in pupil packs.</p>
-            <AddTeacherText onAdd={async (text) => {
+            {!readOnly && <AddTeacherText onAdd={async (text) => {
               if (!text.trim()) return;
               const tt: TeacherText = {
                 id: `${p.id}-tt-${newId().slice(0, 8)}`, revision: 1, projectId: p.id, text: text.trim(),
@@ -330,7 +422,30 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
                 approved: true, approvedAt: nowIso(), modifiedAt: nowIso(),
               };
               await mutate((s) => { s.teacherTexts.push(tt); }, 'Teacher explanation saved.');
-            }} existing={state.teacherTexts} />
+            }} existing={state.teacherTexts} onEdit={(id, text) => void mutate((s) => {
+              const t = s.teacherTexts.find((x) => x.id === id)!;
+              t.text = text; t.revision += 1; t.modifiedAt = nowIso(); t.approved = false; t.approvedAt = nowIso();
+              for (const r of s.recipes) {
+                if (r.requiredSteps.some((st) => st.teacherTextRefs.includes(id)) || r.optionalSteps.some((st) => st.teacherTextRefs.includes(id))) {
+                  r.approvedRevision = null; r.reviewedAt = null; r.revision += 1; r.modifiedAt = nowIso();
+                }
+              }
+            }, 'Teacher explanation updated and unapproved. Recipes using it were unapproved too.')}
+            onToggleApprove={(id) => void mutate((s) => {
+              const t = s.teacherTexts.find((x) => x.id === id)!;
+              t.approved = !t.approved; t.revision += 1; t.modifiedAt = nowIso(); t.approvedAt = nowIso();
+            })}
+            onRemove={(id) => void mutate((s) => {
+              s.teacherTexts = s.teacherTexts.filter((x) => x.id !== id);
+              for (const r of s.recipes) {
+                let touched = false;
+                for (const st of [...r.requiredSteps, ...r.optionalSteps]) {
+                  if (st.teacherTextRefs.includes(id)) { st.teacherTextRefs = st.teacherTextRefs.filter((x) => x !== id); touched = true; }
+                }
+                if (touched) { r.approvedRevision = null; r.reviewedAt = null; r.revision += 1; r.modifiedAt = nowIso(); }
+              }
+            }, 'Teacher explanation removed. Recipes that used it were unapproved.')} />}
+            {readOnly && <ul>{state.teacherTexts.map((t) => <li key={t.id}>{t.text.slice(0, 160)}</li>)}</ul>}
           </div>
         </section>
       )}
@@ -339,11 +454,20 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
         <section aria-label="Lessons and objectives">
           <div className="card">
             <h2>Lessons &amp; objectives</h2>
-            <p className="hint">Mark lessons taught/planned, essential or optional, and add prerequisites. Edits save immediately (revision {p.revision}). This demo project is fully approved; new objectives start unapproved, which blocks mapped plans until approved — flip “Approved” when ready.</p>
-            {state.lessons.slice().sort((a, b) => a.ordinal - b.ordinal).map((l) => (
+            <p className="hint">Edits save immediately (revision {p.revision}). New objectives start unapproved — approve them before mapped plans can use them. Catch-up blocks need an approved explanation (excerpt or teacher text) to be schedulable.</p>
+            {!readOnly && <AddLesson existingCount={state.lessons.length} onAdd={(title, st) => {
+              try {
+                const lesson = makeLesson(p.id, title, state.lessons.length, st);
+                void mutate((s) => { s.lessons.push(lesson); s.project.lessonIds.push(lesson.id); }, 'Lesson added.');
+              } catch (e) { setError(e instanceof Error ? e.message : 'Could not add lesson.'); }
+            }} />}
+            {state.lessons.length === 0 && <p className="hint">No lessons yet. Add your first lesson above, then add objectives to it.</p>}
+            {state.lessons.slice().sort((a, b) => a.ordinal - b.ordinal).map((l) => {
+              const objs = state.objectives.filter((o) => o.lessonId === l.id).sort((x, y) => x.order - y.order);
+              return (
               <div key={l.id} style={{ borderTop: '1px solid var(--border)', padding: '10px 0' }}>
                 <strong>Lesson {l.ordinal + 1}: {l.title}</strong>{' '}
-                <select aria-label={`Instruction state for ${l.title}`} value={l.instructionState}
+                <select aria-label={`Instruction state for ${l.title}`} value={l.instructionState} disabled={readOnly}
                   onChange={(e) => void mutate((s) => {
                     const t = s.lessons.find((x) => x.id === l.id)!;
                     t.instructionState = e.target.value as Lesson['instructionState'];
@@ -351,11 +475,52 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
                   })}>
                   <option value="TAUGHT">Taught</option><option value="PLANNED">Planned (next)</option><option value="DRAFT">Draft</option>
                 </select>
+                {!readOnly && (<>
+                  {' '}<button type="button" className="secondary" disabled={l.ordinal === 0} onClick={() => void mutate((s) => {
+                    const t = s.lessons.find((x) => x.id === l.id)!;
+                    const other = s.lessons.find((x) => x.ordinal === t.ordinal - 1);
+                    if (other) { other.ordinal = t.ordinal; other.revision += 1; other.modifiedAt = nowIso(); }
+                    t.ordinal -= 1; t.revision += 1; t.modifiedAt = nowIso();
+                  }, 'Lesson moved up.')}>Move up</button>
+                  {' '}<button type="button" className="secondary" disabled={l.ordinal >= state.lessons.length - 1} onClick={() => void mutate((s) => {
+                    const t = s.lessons.find((x) => x.id === l.id)!;
+                    const other = s.lessons.find((x) => x.ordinal === t.ordinal + 1);
+                    if (other) { other.ordinal = t.ordinal; other.revision += 1; other.modifiedAt = nowIso(); }
+                    t.ordinal += 1; t.revision += 1; t.modifiedAt = nowIso();
+                  }, 'Lesson moved down.')}>Move down</button>
+                  <span style={{ display: 'inline-block', marginLeft: 8 }}>
+                    <RenameInline id={`lt-${l.id}`} label="Rename lesson" value={l.title} onSave={(t) => void mutate((s) => {
+                      const x = s.lessons.find((y) => y.id === l.id)!; x.title = t; x.revision += 1; x.modifiedAt = nowIso();
+                    }, 'Lesson renamed.')} />
+                  </span>
+                  {' '}<button type="button" className="danger" onClick={() => {
+                    if (window.confirm(`Delete lesson “${l.title}” and its ${objs.length} objective(s)? This also removes their catch-up blocks, checks and prerequisite edges. Use Undo afterwards if you clicked by mistake.`)) {
+                      void mutate((s) => {
+                        const objIds = new Set(s.objectives.filter((o) => o.lessonId === l.id).map((o) => o.id));
+                        const recipeIds = new Set(s.recipes.filter((r) => objIds.has(r.objectiveId)).map((r) => r.id));
+                        s.edges = s.edges.filter((e) => !objIds.has(e.fromObjectiveId) && !objIds.has(e.toObjectiveId));
+                        s.project.edgeIds = s.project.edgeIds.filter((id) => s.edges.some((e) => e.id === id));
+                        s.recipes = s.recipes.filter((r) => !recipeIds.has(r.id));
+                        s.project.recipeIds = s.project.recipeIds.filter((id) => !recipeIds.has(id));
+                        s.checks = s.checks.filter((c) => !objIds.has(c.objectiveId));
+                        s.objectives = s.objectives.filter((o) => !objIds.has(o.id));
+                        s.project.objectiveIds = s.project.objectiveIds.filter((id) => !objIds.has(id));
+                        s.lessons = s.lessons.filter((x) => x.id !== l.id);
+                        s.project.lessonIds = s.project.lessonIds.filter((id) => id !== l.id);
+                        const sorted = s.lessons.slice().sort((a, b) => a.ordinal - b.ordinal);
+                        sorted.forEach((x, i) => { x.ordinal = i; });
+                      }, 'Lesson deleted with its objectives, blocks, checks and edges.');
+                    }
+                  }}>Delete lesson</button>
+                </>)}
                 <ul style={{ marginTop: 6 }}>
-                  {state.objectives.filter((o) => o.lessonId === l.id).map((o) => (
+                  {objs.map((o, oi) => {
+                    const recipe = o.primaryRecipeId ? state.recipes.find((r) => r.id === o.primaryRecipeId) : undefined;
+                    const objChecks = state.checks.filter((c) => c.objectiveId === o.id);
+                    return (
                     <li key={o.id}>
                       <label style={{ display: 'inline' }}>
-                        <input type="checkbox" checked={o.importance === 'ESSENTIAL'} aria-label={`Essential: ${o.title}`}
+                        <input type="checkbox" checked={o.importance === 'ESSENTIAL'} disabled={readOnly} aria-label={`Essential: ${o.title}`}
                           onChange={(e) => void mutate((s) => {
                             const t = s.objectives.find((x) => x.id === o.id)!;
                             t.importance = e.target.checked ? 'ESSENTIAL' : 'OPTIONAL';
@@ -365,23 +530,114 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
                       </label>{' '}
                       <span className="badge">{o.importance}</span>
                       <span className="badge">{o.approvedRevision === o.revision ? 'approved' : 'not approved'}</span>
-                      {o.approvedRevision !== o.revision && (
-                        <button type="button" className="secondary" onClick={() => void mutate((s) => {
-                          const t = s.objectives.find((x) => x.id === o.id)!;
-                          t.approvedRevision = t.revision; t.approvedAt = nowIso(); t.modifiedAt = nowIso();
-                        })}>Approve objective</button>
-                      )}{' '}
-                      {o.primaryRecipeId && (
-                        <button type="button" className="secondary" onClick={() => void mutate((s) => {
-                          const t = s.objectives.find((x) => x.id === o.id)!;
-                          t.primaryRecipeId = null; t.revision += 1; t.modifiedAt = nowIso();
-                        })}>Remove catch-up block</button>
+                      {!readOnly && (<>
+                        {o.approvedRevision !== o.revision && (
+                          <button type="button" className="secondary" onClick={() => void mutate((s) => {
+                            const t = s.objectives.find((x) => x.id === o.id)!;
+                            t.approvedRevision = t.revision; t.approvedAt = nowIso(); t.modifiedAt = nowIso();
+                          })}>Approve objective</button>
+                        )}{' '}
+                        <button type="button" className="secondary" disabled={oi === 0} onClick={() => void mutate((s) => {
+                          const arr = s.objectives.filter((x) => x.lessonId === l.id).sort((a, b) => a.order - b.order);
+                          const cur = arr.find((x) => x.id === o.id)!; const prev = arr[oi - 1]!;
+                          [cur.order, prev.order] = [prev.order, cur.order];
+                          cur.revision += 1; cur.modifiedAt = nowIso(); prev.revision += 1; prev.modifiedAt = nowIso();
+                        }, 'Objective moved up.')}>Move up</button>{' '}
+                        <button type="button" className="secondary" disabled={oi >= objs.length - 1} onClick={() => void mutate((s) => {
+                          const arr = s.objectives.filter((x) => x.lessonId === l.id).sort((a, b) => a.order - b.order);
+                          const cur = arr.find((x) => x.id === o.id)!; const nxt = arr[oi + 1]!;
+                          [cur.order, nxt.order] = [nxt.order, cur.order];
+                          cur.revision += 1; cur.modifiedAt = nowIso(); nxt.revision += 1; nxt.modifiedAt = nowIso();
+                        }, 'Objective moved down.')}>Move down</button>{' '}
+                        <RenameInline id={`ot-${o.id}`} label={`Rename objective ${o.title}`} value={o.title} onSave={(t) => void mutate((s) => {
+                          const x = s.objectives.find((y) => y.id === o.id)!; x.title = t; x.revision += 1; x.modifiedAt = nowIso();
+                        }, 'Objective renamed.')} />{' '}
+                        <RenameInline id={`op-${o.id}`} label={`Pupil label for ${o.title}`} value={o.pupilLabel} onSave={(t) => void mutate((s) => {
+                          const x = s.objectives.find((y) => y.id === o.id)!; x.pupilLabel = t; x.revision += 1; x.modifiedAt = nowIso();
+                        }, 'Pupil label saved.')} />{' '}
+                        <button type="button" className="danger" onClick={() => {
+                          if (window.confirm(`Delete objective “${o.title}”? Its catch-up block, checks and prerequisite edges are removed too.`)) {
+                            void mutate((s) => {
+                              const recipeId = s.objectives.find((x) => x.id === o.id)?.primaryRecipeId;
+                              s.edges = s.edges.filter((e) => e.fromObjectiveId !== o.id && e.toObjectiveId !== o.id);
+                              s.project.edgeIds = s.project.edgeIds.filter((id) => s.edges.some((e) => e.id === id));
+                              if (recipeId) { s.recipes = s.recipes.filter((r) => r.id !== recipeId); s.project.recipeIds = s.project.recipeIds.filter((id) => id !== recipeId); }
+                              s.checks = s.checks.filter((c) => c.objectiveId !== o.id);
+                              s.objectives = s.objectives.filter((x) => x.id !== o.id);
+                              s.project.objectiveIds = s.project.objectiveIds.filter((id) => id !== o.id);
+                              const les = s.lessons.find((x) => x.id === l.id);
+                              if (les) { les.objectiveIds = les.objectiveIds.filter((id) => id !== o.id); les.revision += 1; les.modifiedAt = nowIso(); }
+                              const rest = s.objectives.filter((x) => x.lessonId === l.id).sort((a, b) => a.order - b.order);
+                              rest.forEach((x, i) => { x.order = i; });
+                            }, 'Objective deleted.');
+                          }
+                        }}>Delete objective</button>
+                      </>)}
+                      {recipe && (
+                        <span>
+                          <br /><span className="hint">Catch-up block: {recipe.title} {recipe.approvedRevision === recipe.revision ? '(approved)' : '(not approved)'}</span>
+                          {!readOnly && (<>
+                            {' '}{recipe.approvedRevision !== recipe.revision && (
+                              <button type="button" className="secondary" onClick={() => void mutate((s) => {
+                                const r = s.recipes.find((x) => x.id === recipe.id)!;
+                                Object.assign(r, approveRecipe(r));
+                              }, 'Catch-up block approved.')}>Approve block</button>
+                            )}
+                            {' '}<button type="button" className="secondary" onClick={() => void mutate((s) => {
+                              const t = s.objectives.find((x) => x.id === o.id)!;
+                              t.primaryRecipeId = null; t.revision += 1; t.modifiedAt = nowIso();
+                              s.recipes = s.recipes.filter((x) => x.id !== recipe.id);
+                              s.project.recipeIds = s.project.recipeIds.filter((id) => id !== recipe.id);
+                            }, 'Catch-up block removed (its checks remain listed below).')}>Remove block</button>
+                          </>)}
+                        </span>
                       )}
-                    </li>
-                  ))}
+                      {!readOnly && !o.primaryRecipeId && (
+                        <span>
+                          <br /><AddBlock objective={o} excerpts={state.excerpts} teacherTexts={state.teacherTexts}
+                            onCreate={(input) => {
+                              try {
+                                const check = input.checkInput ? makeCheck(p.id, o.id, input.checkInput) : undefined;
+                                const recipe = makeRecipe(p.id, o.id, { title: input.title, readExcerptIds: input.excerptIds, readTeacherTextIds: input.teacherTextIds, practicePrompt: input.practicePrompt, ...(check ? { checkId: check.id } : {}), ...(input.readMinutes !== undefined ? { readMinutes: input.readMinutes } : {}), ...(input.practiceMinutes !== undefined ? { practiceMinutes: input.practiceMinutes } : {}), ...(input.checkMinutes !== undefined ? { checkMinutes: input.checkMinutes } : {}) });
+                                void mutate((s) => {
+                                  if (check) s.checks.push(approveCheck(check));
+                                  const approved = approveRecipe(recipe);
+                                  s.recipes.push(approved);
+                                  s.project.recipeIds.push(approved.id);
+                                  const t = s.objectives.find((x) => x.id === o.id)!;
+                                  t.primaryRecipeId = approved.id; t.revision += 1; t.modifiedAt = nowIso();
+                                }, 'Catch-up block created and approved. Approve the objective above before planning.');
+                              } catch (e) { setError(e instanceof Error ? e.message : 'Could not create the block.'); }
+                            }} />
+                        </span>
+                      )}
+                      {objChecks.length > 0 && (
+                        <span>
+                          <br /><span className="hint">Checks: {objChecks.map((c) => `${c.prompt.slice(0, 40)} (${c.type}, ${c.approvedRevision === c.revision ? 'approved' : 'not approved'})`).join('; ')}</span>
+                          {!readOnly && objChecks.filter((c) => c.approvedRevision !== c.revision).map((c) => (
+                            <span key={c.id}>{' '}<button type="button" className="secondary" onClick={() => void mutate((s) => {
+                              const t = s.checks.find((x) => x.id === c.id)!;
+                              Object.assign(t, approveCheck(t));
+                            })}>Approve check: {c.prompt.slice(0, 30)}</button></span>
+                          ))}
+                        </span>
+                      )}
+                    </li>);
+                  })}
                 </ul>
-              </div>
-            ))}
+                {!readOnly && <AddObjective lesson={l} order={objs.length} onAdd={(input) => {
+                  try {
+                    const obj = makeObjective(p.id, l.id, input);
+                    void mutate((s) => {
+                      s.objectives.push(obj);
+                      const les = s.lessons.find((x) => x.id === l.id)!;
+                      les.objectiveIds.push(obj.id); les.revision += 1; les.modifiedAt = nowIso();
+                      s.project.objectiveIds.push(obj.id);
+                    }, 'Objective added (unapproved — approve it when ready).');
+                  } catch (e) { setError(e instanceof Error ? e.message : 'Could not add objective.'); }
+                }} />}
+              </div>);
+            })}
           </div>
           <div className="card">
             <h2>Prerequisites (mapped mode)</h2>
@@ -396,19 +652,31 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
                     <td>{state.objectives.find((o) => o.id === e.toObjectiveId)?.title ?? e.toObjectiveId}</td>
                     <td>{e.reason}</td>
                     <td>{e.approvedEdgeRevision === e.revision ? 'yes' : 'no'}</td>
-                    <td><button type="button" className="danger" onClick={() => void mutate((s) => { s.edges = s.edges.filter((x) => x.id !== e.id); s.project.edgeIds = s.project.edgeIds.filter((id) => id !== e.id); }, 'Edge removed.')}>Remove</button></td>
+                    <td>
+                      {!readOnly && (<>
+                        <button type="button" className="secondary" onClick={() => void mutate((s) => {
+                          const t = s.edges.find((x) => x.id === e.id)!;
+                          t.approvedFromRevision = state.objectives.find((o) => o.id === t.fromObjectiveId)?.revision ?? null;
+                          t.approvedToRevision = state.objectives.find((o) => o.id === t.toObjectiveId)?.revision ?? null;
+                          t.approvedEdgeRevision = t.revision; t.modifiedAt = nowIso();
+                        }, 'Prerequisite re-approved against current objective revisions.')}>Re-approve</button>{' '}
+                        <button type="button" className="danger" onClick={() => void mutate((s) => { s.edges = s.edges.filter((x) => x.id !== e.id); s.project.edgeIds = s.project.edgeIds.filter((id) => id !== e.id); }, 'Edge removed.')}>Remove</button>
+                      </>)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table></div>
-            <AddEdge objectives={state.objectives} onAdd={async (from, to, reason) => {
+            {!readOnly && <AddEdge objectives={state.objectives} onAdd={async (from, to, reason) => {
+              const fromObj = state.objectives.find((o) => o.id === from);
+              const toObj = state.objectives.find((o) => o.id === to);
               const e: Edge = {
                 id: `${p.id}-e-${newId().slice(0, 8)}`, revision: 1, projectId: p.id,
                 fromObjectiveId: from, toObjectiveId: to, kind: 'REQUIRED', reason,
-                approvedFromRevision: 1, approvedToRevision: 1, approvedEdgeRevision: 1, modifiedAt: nowIso(),
+                approvedFromRevision: fromObj?.revision ?? null, approvedToRevision: toObj?.revision ?? null, approvedEdgeRevision: 1, modifiedAt: nowIso(),
               };
               await mutate((s) => { s.edges.push(e); s.project.edgeIds.push(e.id); }, 'Prerequisite added and approved. If the graph is invalid, mapped planning stays blocked.');
-            }} />
+            }} />}
           </div>
         </section>
       )}
@@ -569,7 +837,7 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
                   </li>
                 ))}
               </ul>
-              <ManualObservation resultId={rec.result.resultId} />
+              <ManualObservation resultId={rec.result.resultId} saved={reviews.filter((r) => String(r['resultId'] ?? '') === rec.result.resultId && r['kind'] === 'manual-observation')} onRecord={(text) => void persistReview('manual-observation', { resultId: rec.result.resultId, text })} />
             </div>
           ))}
           <div className="card">
@@ -615,7 +883,7 @@ export function Studio({ projectKey }: { projectKey: string }): React.JSX.Elemen
   );
 }
 
-function UnitReview({ unit, onApprove }: { unit: SourceUnit; onApprove: (start: number, end: number, label: string) => void }): React.JSX.Element {
+function UnitReview({ unit, readOnly, onApprove }: { unit: SourceUnit; readOnly?: boolean; onApprove: (start: number, end: number, label: string) => void }): React.JSX.Element {
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(Math.min(unit.text.length, 400));
   const [label, setLabel] = useState(unit.label);
@@ -624,8 +892,9 @@ function UnitReview({ unit, onApprove }: { unit: SourceUnit; onApprove: (start: 
     <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
       <h4>{unit.label} {unit.selectable ? '' : '(not selectable — no readable text)'}</h4>
       {unit.warnings.length > 0 && <p className="issue">Warnings: {unit.warnings.join(', ')}</p>}
-      <p className="serif" style={{ whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto' }}>{unit.text.slice(0, 2000)}{unit.text.length > 2000 ? '…' : ''}</p>
-      {unit.selectable && (
+      <p className="serif" tabIndex={0} style={{ whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto' }}>{unit.text.slice(0, 2000)}{unit.text.length > 2000 ? '…' : ''}</p>
+      {readOnly && <p className="hint">Read-only demo — create an editable copy to approve excerpts.</p>}
+      {unit.selectable && !readOnly && (
         <>
           <label htmlFor={`s-${unit.id}`}>Start character</label>
           <input id={`s-${unit.id}`} type="number" min={0} max={unit.text.length} value={start} onChange={(e) => setStart(Number(e.target.value))} style={{ width: 140 }} />
@@ -642,14 +911,42 @@ function UnitReview({ unit, onApprove }: { unit: SourceUnit; onApprove: (start: 
   );
 }
 
-function AddTeacherText({ onAdd, existing }: { onAdd: (t: string) => Promise<void>; existing: TeacherText[] }): React.JSX.Element {
+function AddTeacherText({ onAdd, existing, onEdit, onToggleApprove, onRemove }: {
+  onAdd: (t: string) => Promise<void>;
+  existing: TeacherText[];
+  onEdit: (id: string, text: string) => void;
+  onToggleApprove: (id: string) => void;
+  onRemove: (id: string) => void;
+}): React.JSX.Element {
   const [text, setText] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
   return (
     <div>
-      <ul>{existing.map((t) => <li key={t.id}>{t.text.slice(0, 120)}{t.text.length > 120 ? '…' : ''}</li>)}</ul>
+      <ul>
+        {existing.map((t) => (
+          <li key={t.id}>
+            {editing === t.id ? (
+              <span>
+                <label htmlFor={`tt-edit-${t.id}`}>Edit explanation</label>
+                <textarea id={`tt-edit-${t.id}`} value={editText} rows={3} onChange={(e) => setEditText(e.target.value)} style={{ width: '100%' }} />
+                <button type="button" className="secondary" disabled={!editText.trim()} onClick={() => { onEdit(t.id, editText.trim()); setEditing(null); }}>Save (unapproves)</button>{' '}
+                <button type="button" className="secondary" onClick={() => setEditing(null)}>Cancel</button>
+              </span>
+            ) : (
+              <span>
+                {t.text.slice(0, 160)}{t.text.length > 160 ? '…' : ''} <span className="badge">{t.approved ? 'approved' : 'not approved'}</span>{' '}
+                <button type="button" className="secondary" onClick={() => { setEditing(t.id); setEditText(t.text); }}>Edit</button>{' '}
+                <button type="button" className="secondary" onClick={() => onToggleApprove(t.id)}>{t.approved ? 'Unapprove' : 'Approve'}</button>{' '}
+                <button type="button" className="danger" onClick={() => { if (window.confirm('Remove this teacher explanation? Recipes that use it will be unapproved.')) onRemove(t.id); }}>Remove</button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
       <label htmlFor="tt-new">New teacher explanation</label>
       <textarea id="tt-new" value={text} onChange={(e) => setText(e.target.value)} style={{ width: '100%' }} placeholder="Write a short explanation in your own words…" />
-      <p><button type="button" className="secondary" onClick={() => void onAdd(text).then(() => setText(''))}>Save explanation</button></p>
+      <p><button type="button" onClick={() => void onAdd(text).then(() => setText(''))}>Save explanation</button></p>
     </div>
   );
 }
@@ -689,116 +986,263 @@ function BatchCsv({ onRows }: { onRows: (rows: Array<{ alias: string; missedLess
   );
 }
 
-function ManualObservation({ resultId }: { resultId: string }): React.JSX.Element {
+function ManualObservation({ resultId, saved, onRecord }: {
+  resultId: string;
+  saved: Array<Record<string, unknown>>;
+  onRecord: (text: string) => void;
+}): React.JSX.Element {
   const [note, setNote] = useState('');
-  const [saved, setSaved] = useState<string[]>([]);
+  const [confirmScope, setConfirmScope] = useState(false);
   return (
     <div>
       <h4>Manual observation for {resultId}</h4>
       <label htmlFor={`mo-${resultId}`}>What you observed on paper / in class</label>
       <input id={`mo-${resultId}`} value={note} onChange={(e) => setNote(e.target.value)} style={{ width: '100%' }} placeholder="e.g. Completed paper version; still unsure about brackets." />
-      <p><button type="button" className="secondary" onClick={() => {
-        if (!note.trim()) return;
-        setSaved((s) => [...s, note.trim()]);
-        setNote('');
-      }}>Record observation (needs your explicit confirmation before any future plan uses it)</button></p>
-      {saved.map((s, i) => <p key={i} className="hint">Recorded: {s}</p>)}
+      <label style={{ fontWeight: 400 }}>
+        <input type="checkbox" checked={confirmScope} onChange={(e) => setConfirmScope(e.target.checked)} />
+        I confirm this observation is ready to be saved for this pupil’s review record. (Saved observations do not change plans until you explicitly accept them again.)
+      </label>
+      <p><button type="button" className="secondary" disabled={!note.trim() || !confirmScope} onClick={() => { onRecord(note.trim()); setNote(''); setConfirmScope(false); }}>Record observation</button></p>
+      {saved.map((r, i) => <p key={String(r['id'] ?? i)} className="hint">Recorded {String(r['at'] ?? '')}: {String(r['text'] ?? '')}</p>)}
     </div>
+  );
+}
+
+function ProjectMetaEditor({ title, description, archived, onRename, onArchive }: {
+  title: string; description: string; archived: boolean;
+  onRename: (t: string, d: string) => void; onArchive: (a: boolean) => void;
+}): React.JSX.Element {
+  const [t, setT] = useState(title);
+  const [d, setD] = useState(description);
+  useEffect(() => { setT(title); setD(description); }, [title, description]);
+  return (
+    <div>
+      <label htmlFor="proj-title">Project title</label>
+      <input id="proj-title" value={t} maxLength={120} onChange={(e) => setT(e.target.value)} style={{ width: '100%' }} />
+      <label htmlFor="proj-desc">Description (private)</label>
+      <textarea id="proj-desc" value={d} maxLength={1000} rows={2} onChange={(e) => setD(e.target.value)} style={{ width: '100%' }} />
+      <p style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" className="secondary" disabled={!t.trim() || (t === title && d === description)} onClick={() => onRename(t.trim(), d)}>Save title &amp; description</button>
+        <button type="button" className="secondary" onClick={() => onArchive(!archived)}>{archived ? 'Unarchive project' : 'Archive project'}</button>
+      </p>
+    </div>
+  );
+}
+
+function RenameInline({ id, label, value, onSave }: { id: string; label: string; value: string; onSave: (v: string) => void }): React.JSX.Element {
+  const [v, setV] = useState(value);
+  useEffect(() => { setV(value); }, [value]);
+  return (
+    <span>
+      <label htmlFor={id} className="hint" style={{ display: 'inline' }}>{label}: </label>
+      <input id={id} value={v} maxLength={500} onChange={(e) => setV(e.target.value)} style={{ width: 180 }} />{' '}
+      <button type="button" className="secondary" disabled={!v.trim() || v === value} onClick={() => onSave(v.trim())}>Save</button>
+    </span>
+  );
+}
+
+function AddLesson({ existingCount, onAdd }: { existingCount: number; onAdd: (title: string, st: Lesson['instructionState']) => void }): React.JSX.Element {
+  const [title, setTitle] = useState('');
+  const [st, setSt] = useState<Lesson['instructionState']>('DRAFT');
+  return (
+    <div style={{ border: '1px dashed var(--border)', borderRadius: 10, padding: 12, marginBottom: 14 }}>
+      <h3 style={{ marginTop: 0 }}>Add lesson</h3>
+      <label htmlFor="new-lesson-title">Lesson title</label>
+      <input id="new-lesson-title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Fractions, week 3" style={{ width: '100%' }} />
+      <label htmlFor="new-lesson-state">Status</label>
+      <select id="new-lesson-state" value={st} onChange={(e) => setSt(e.target.value as Lesson['instructionState'])}>
+        <option value="DRAFT">Draft</option><option value="TAUGHT">Taught</option><option value="PLANNED">Planned (next)</option>
+      </select>
+      <p><button type="button" disabled={!title.trim()} onClick={() => { onAdd(title, st); setTitle(''); }}>Add lesson {existingCount + 1}</button></p>
+    </div>
+  );
+}
+
+function AddObjective({ lesson, order, onAdd }: { lesson: Lesson; order: number; onAdd: (i: { title: string; pupilLabel: string; importance: Objective['importance']; order: number }) => void }): React.JSX.Element {
+  const [title, setTitle] = useState('');
+  const [pupil, setPupil] = useState('');
+  const [imp, setImp] = useState<Objective['importance']>('ESSENTIAL');
+  return (
+    <div style={{ marginTop: 8 }}>
+      <h4 style={{ marginBottom: 4 }}>Add objective to “{lesson.title}”</h4>
+      <label htmlFor={`no-t-${lesson.id}`}>Objective title (staff)</label>
+      <input id={`no-t-${lesson.id}`} value={title} maxLength={500} onChange={(e) => setTitle(e.target.value)} style={{ width: '100%' }} placeholder="e.g. Solve multi-step equations" />
+      <label htmlFor={`no-p-${lesson.id}`}>Pupil label (short, pupil-safe)</label>
+      <input id={`no-p-${lesson.id}`} value={pupil} maxLength={120} onChange={(e) => setPupil(e.target.value)} style={{ width: '100%' }} placeholder="e.g. Solving equations with brackets" />
+      <label htmlFor={`no-i-${lesson.id}`}>Importance</label>
+      <select id={`no-i-${lesson.id}`} value={imp} onChange={(e) => setImp(e.target.value as Objective['importance'])}>
+        <option value="ESSENTIAL">Essential</option><option value="OPTIONAL">Optional</option>
+      </select>
+      <p><button type="button" className="secondary" disabled={!title.trim() || !pupil.trim()} onClick={() => { onAdd({ title, pupilLabel: pupil, importance: imp, order }); setTitle(''); setPupil(''); }}>Add objective</button></p>
+    </div>
+  );
+}
+
+interface BlockInput {
+  title: string; excerptIds: string[]; teacherTextIds: string[]; practicePrompt: string;
+  checkInput?: NewCheckInput | undefined;
+  readMinutes?: number; practiceMinutes?: number; checkMinutes?: number;
+}
+
+function AddBlock({ objective, excerpts, teacherTexts, onCreate }: {
+  objective: Objective; excerpts: ApprovedExcerpt[]; teacherTexts: TeacherText[];
+  onCreate: (i: BlockInput) => void;
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(`Catch-up: ${objective.pupilLabel}`);
+  const [excerptSel, setExcerptSel] = useState<string[]>([]);
+  const [ttSel, setTtSel] = useState<string[]>([]);
+  const [practice, setPractice] = useState('');
+  const [readMin, setReadMin] = useState(3);
+  const [practiceMin, setPracticeMin] = useState(3);
+  const [checkMin, setCheckMin] = useState(2);
+  const approvedExcerpts = excerpts.filter((e) => e.approved);
+  const approvedTT = teacherTexts.filter((t) => t.approved);
+  const hasExplanation = excerptSel.length > 0 || ttSel.length > 0;
+  if (!open) return <button type="button" className="secondary" onClick={() => setOpen(true)}>Build catch-up block</button>;
+  return (
+    <span style={{ display: 'block', border: '1px dashed var(--border)', borderRadius: 10, padding: 12, marginTop: 6 }}>
+      <strong>Build catch-up block for “{objective.pupilLabel}”</strong>
+      <label htmlFor={`bb-t-${objective.id}`}>Block title</label>
+      <input id={`bb-t-${objective.id}`} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} style={{ width: '100%' }} />
+      <fieldset>
+        <legend>Explanation reading (pick at least one approved item)</legend>
+        {approvedExcerpts.length === 0 && approvedTT.length === 0 && <p className="hint">No approved excerpts or teacher explanations yet — import material and approve an excerpt in the Materials tab first.</p>}
+        {approvedExcerpts.map((e) => (
+          <label key={e.id} style={{ fontWeight: 400 }}>
+            <input type="checkbox" checked={excerptSel.includes(e.id)} onChange={(ev) => setExcerptSel((v) => ev.target.checked ? [...v, e.id] : v.filter((x) => x !== e.id))} />
+            Excerpt: {e.publicSourceLabel} — “{e.excerptText.slice(0, 60)}…”
+          </label>
+        ))}
+        {approvedTT.map((t) => (
+          <label key={t.id} style={{ fontWeight: 400 }}>
+            <input type="checkbox" checked={ttSel.includes(t.id)} onChange={(ev) => setTtSel((v) => ev.target.checked ? [...v, t.id] : v.filter((x) => x !== t.id))} />
+            Teacher explanation: {t.text.slice(0, 60)}…
+          </label>
+        ))}
+      </fieldset>
+      <label htmlFor={`bb-pr-${objective.id}`}>Practice prompt (optional)</label>
+      <textarea id={`bb-pr-${objective.id}`} value={practice} rows={2} onChange={(e) => setPractice(e.target.value)} style={{ width: '100%' }} placeholder="Try …" />
+      <label htmlFor={`bb-rm-${objective.id}`}>Reading minutes</label>
+      <input id={`bb-rm-${objective.id}`} type="number" min={1} max={30} value={readMin} style={{ width: 90 }} onChange={(e) => setReadMin(Number(e.target.value))} />
+      <label htmlFor={`bb-pm-${objective.id}`}>Practice minutes</label>
+      <input id={`bb-pm-${objective.id}`} type="number" min={1} max={30} value={practiceMin} style={{ width: 90 }} onChange={(e) => setPracticeMin(Number(e.target.value))} />
+      <CheckBuilder objectiveId={objective.id} onInput={() => undefined} render={(builderApi) => (
+        <span>
+          <label htmlFor={`bb-cm-${objective.id}`}>Check minutes</label>
+          <input id={`bb-cm-${objective.id}`} type="number" min={1} max={30} value={checkMin} style={{ width: 90 }} onChange={(e) => setCheckMin(Number(e.target.value))} />
+          <p><button type="button" disabled={!title.trim() || !hasExplanation || !builderApi.valid} onClick={() => { onCreate({ title, excerptIds: excerptSel, teacherTextIds: ttSel, practicePrompt: practice, checkInput: builderApi.input, readMinutes: readMin, practiceMinutes: practiceMin, checkMinutes: checkMin }); setOpen(false); }}>Create approved block</button>
+          {' '}<button type="button" className="secondary" onClick={() => setOpen(false)}>Cancel</button></p>
+          {!hasExplanation && <p className="hint">Pick an approved excerpt or teacher explanation so the planner can schedule this block.</p>}
+        </span>
+      )} />
+    </span>
+  );
+}
+
+function CheckBuilder({ objectiveId, onInput, render }: {
+  objectiveId: string; onInput: (i: NewCheckInput | undefined) => void;
+  render: (api: { valid: boolean; input: NewCheckInput | undefined }) => React.ReactNode;
+}): React.JSX.Element {
+  const [kind, setKind] = useState<'NONE' | 'SINGLE_CHOICE' | 'ORDER_SEQUENCE' | 'EXACT_NUMERIC' | 'HUMAN_CHECK'>('NONE');
+  const [prompt, setPrompt] = useState('');
+  const [hint, setHint] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [allowReveal, setAllowReveal] = useState(true);
+  const [opts, setOpts] = useState<string[]>(['', '']);
+  const [correctIdx, setCorrectIdx] = useState(0);
+  const [items, setItems] = useState<string[]>(['', '']);
+  const [orderText, setOrderText] = useState('');
+  const [expected, setExpected] = useState('');
+  const base = `cb-${objectiveId}`;
+  let input: NewCheckInput | undefined;
+  let valid = true;
+  if (kind === 'NONE') { valid = true; }
+  else if (kind === 'SINGLE_CHOICE') {
+    const clean = opts.map((o) => o.trim());
+    valid = !!prompt.trim() && clean.length >= 2 && clean.every((o) => o.length > 0) && new Set(clean).size === clean.length && correctIdx >= 0 && correctIdx < clean.length;
+    if (valid) input = { type: 'SINGLE_CHOICE', prompt, options: clean.map((label) => ({ label })), correctIndex: correctIdx, hint: hint || undefined, feedback: feedback || undefined, allowReveal };
+  } else if (kind === 'ORDER_SEQUENCE') {
+    const clean = items.map((o) => o.trim());
+    const orderLabels = orderText.split(',').map((o) => o.trim()).filter(Boolean);
+    valid = !!prompt.trim() && clean.length >= 2 && clean.every((o) => o.length > 0) && new Set(clean).size === clean.length
+      && orderLabels.length === clean.length && orderLabels.every((l) => clean.includes(l)) && new Set(orderLabels).size === orderLabels.length;
+    if (valid) input = { type: 'ORDER_SEQUENCE', prompt, items: clean, expectedOrderLabels: orderLabels, hint: hint || undefined, feedback: feedback || undefined, allowReveal };
+  } else if (kind === 'EXACT_NUMERIC') {
+    valid = !!prompt.trim() && !!expected.trim();
+    if (valid) input = { type: 'EXACT_NUMERIC', prompt, expectedText: expected, hint: hint || undefined, feedback: feedback || undefined, allowReveal };
+  } else {
+    valid = !!prompt.trim();
+    if (valid) input = { type: 'HUMAN_CHECK', prompt };
+  }
+  void onInput;
+  return (
+    <span>
+      <label htmlFor={`${base}-kind`}>Ending check (optional)</label>
+      <select id={`${base}-kind`} value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+        <option value="NONE">No check</option>
+        <option value="SINGLE_CHOICE">Single choice</option>
+        <option value="ORDER_SEQUENCE">Put in order</option>
+        <option value="EXACT_NUMERIC">Exact number</option>
+        <option value="HUMAN_CHECK">Discuss with teacher</option>
+      </select>
+      {kind !== 'NONE' && (<>
+        <label htmlFor={`${base}-prompt`}>Check question (pupil-safe)</label>
+        <input id={`${base}-prompt`} value={prompt} maxLength={2000} onChange={(e) => setPrompt(e.target.value)} style={{ width: '100%' }} />
+        {kind === 'SINGLE_CHOICE' && (<>
+          {opts.map((o, i) => (
+            <span key={i}>
+              <label htmlFor={`${base}-opt${i}`}>Option {i + 1}</label>
+              <input id={`${base}-opt${i}`} value={o} maxLength={500} onChange={(e) => setOpts(opts.map((x, j) => j === i ? e.target.value : x))} style={{ width: '100%' }} />
+              <label style={{ fontWeight: 400 }}><input type="radio" name={`${base}-correct`} checked={correctIdx === i} onChange={() => setCorrectIdx(i)} /> Correct answer</label>
+            </span>
+          ))}
+          <p><button type="button" className="secondary" disabled={opts.length >= 6} onClick={() => setOpts([...opts, ''])}>Add option</button></p>
+        </>)}
+        {kind === 'ORDER_SEQUENCE' && (<>
+          {items.map((o, i) => (
+            <span key={i}>
+              <label htmlFor={`${base}-item${i}`}>Item {i + 1}</label>
+              <input id={`${base}-item${i}`} value={o} maxLength={500} onChange={(e) => setItems(items.map((x, j) => j === i ? e.target.value : x))} style={{ width: '100%' }} />
+            </span>
+          ))}
+          <p><button type="button" className="secondary" disabled={items.length >= 8} onClick={() => setItems([...items, ''])}>Add item</button></p>
+          <label htmlFor={`${base}-order`}>Correct order — type the item texts separated by commas, in order</label>
+          <input id={`${base}-order`} value={orderText} onChange={(e) => setOrderText(e.target.value)} style={{ width: '100%' }} placeholder="First item, Second item, Third item" />
+        </>)}
+        {kind === 'EXACT_NUMERIC' && (<>
+          <label htmlFor={`${base}-expected`}>Correct answer (integer, decimal with a dot, or fraction like 3/4)</label>
+          <input id={`${base}-expected`} value={expected} onChange={(e) => setExpected(e.target.value)} style={{ width: '100%' }} />
+        </>)}
+        {kind !== 'HUMAN_CHECK' && (<>
+          <label htmlFor={`${base}-hint`}>Hint shown on request (optional)</label>
+          <input id={`${base}-hint`} value={hint} maxLength={1000} onChange={(e) => setHint(e.target.value)} style={{ width: '100%' }} />
+          <label htmlFor={`${base}-fb`}>Feedback if not matched (optional)</label>
+          <input id={`${base}-fb`} value={feedback} maxLength={2000} onChange={(e) => setFeedback(e.target.value)} style={{ width: '100%' }} />
+          <label style={{ fontWeight: 400 }}><input type="checkbox" checked={allowReveal} onChange={(e) => setAllowReveal(e.target.checked)} /> Allow pupil to reveal the practice answer</label>
+        </>)}
+        {!valid && <p className="hint" role="status">Complete the check fields (unique options/items; correct answer chosen) to enable creating the block.</p>}
+      </>)}
+      {render({ valid, input })}
+    </span>
   );
 }
 
 export function standaloneHtml(pack: StudentPack): string {
   const json = JSON.stringify(pack).replace(/</g, '\\u003c');
+  const title = pack.title.replace(/[<>&"]/g, '');
+  const locale = /^[a-z]{2}(-[A-Z]{2})?$/.test(pack.locale) ? pack.locale : 'en-GB';
   return `<!doctype html>
-<html lang="${pack.locale}">
+<html lang="${locale}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
-<title>${pack.title.replace(/</g, '')} — Rejoin practice</title>
-<style>body{font-family:'Avenir Next',Avenir,'Segoe UI',system-ui,sans-serif;background:#F4F6F1;color:#17332C;line-height:1.6;margin:0}main{max-width:780px;margin:0 auto;padding:28px 20px 64px}h1{font-size:2rem;letter-spacing:-.02em;line-height:1.15}.hint{color:#54695F;font-size:14px}.card{background:#fff;border:1px solid #D8DFD2;border-radius:18px;padding:24px 26px;margin:18px 0;box-shadow:0 1px 2px rgba(23,51,44,.05),0 8px 24px -12px rgba(23,51,44,.14)}button{min-height:44px;padding:9px 18px;border-radius:10px;border:1px solid #14604A;background:linear-gradient(180deg,#186B52,#14604A);color:#fff;font-size:15.5px;font-weight:600;cursor:pointer}button.secondary{background:#fff;color:#14604A;border-color:#B9C6B4}button:disabled{opacity:.5;cursor:not-allowed}input{min-height:44px;padding:9px 12px;border:1px solid #B9C6B4;border-radius:10px;font-size:16px}label{display:block;margin:12px 0 4px;font-weight:600}.issue{background:#FFF3D9;color:#75500F;border:1px solid #EAD9A8;border-left:4px solid #C07F2E;border-radius:12px;padding:12px 16px}pre{white-space:pre-wrap}:focus-visible{outline:3px solid #1D5FA8;outline-offset:2px}</style>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'none'">
+<title>${title} — Rejoin practice</title>
+<style>body{font-family:'Avenir Next',Avenir,'Segoe UI',system-ui,sans-serif;background:#F4F6F1;color:#17332C;line-height:1.6;margin:0}main{max-width:780px;margin:0 auto;padding:28px 20px 64px}h1{font-size:2rem;letter-spacing:-.02em;line-height:1.15}.hint{color:#54695F;font-size:14px}.card{background:#fff;border:1px solid #D8DFD2;border-radius:18px;padding:24px 26px;margin:18px 0;box-shadow:0 1px 2px rgba(23,51,44,.05),0 8px 24px -12px rgba(23,51,44,.14)}button{min-height:44px;padding:9px 18px;border-radius:10px;border:1px solid #14604A;background:linear-gradient(180deg,#186B52,#14604A);color:#fff;font-size:15.5px;font-weight:600;cursor:pointer}button.secondary{background:#fff;color:#14604A;border-color:#B9C6B4}button:disabled{opacity:.5;cursor:not-allowed}input{min-height:44px;padding:9px 12px;border:1px solid #B9C6B4;border-radius:10px;font-size:16px;width:100%;box-sizing:border-box}label{display:block;margin:12px 0 4px;font-weight:600}.issue{background:#FFF3D9;color:#75500F;border:1px solid #EAD9A8;border-left:4px solid #C07F2E;border-radius:12px;padding:12px 16px}.success-box{background:#EAF4EC;color:#1C4D33;border:1px solid #B9D6BE;border-left:4px solid #2E7D4F;border-radius:12px;padding:12px 16px}pre{white-space:pre-wrap}:focus-visible{outline:3px solid #1D5FA8;outline-offset:2px}</style>
 </head><body><main id="app" aria-live="polite"><p>Loading practice…</p></main>
 <script id="pack" type="application/json">${json}<\/script>
 <script>
-(function(){
-  var pack = JSON.parse(document.getElementById('pack').textContent);
-  var app = document.getElementById('app');
-  function el(tag, cls, text){ var e=document.createElement(tag); if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e; }
-  function gcd(a,b){ a=a<0n?-a:a; b=b<0n?-b:b; while(b!==0n){ var t=a%b; a=b; b=t; } return a===0n?1n:a; }
-  function norm(n,d){ if(d<0n){n=-n;d=-d;} if(n===0n) return [0n,1n]; var g=gcd(n,d); return [n/g,d/g]; }
-  function parseNum(s){ s=String(s).trim(); if(!s||s.length>32) return null;
-    if(s.indexOf('/')>=0){ var p=s.split('/'); if(p.length!==2) return null; if(!/^[+-]?[0-9]+$/.test(p[0])||!/^[0-9]+$/.test(p[1])) return null; var dn=BigInt(p[1]); if(dn===0n) return null; return norm(BigInt(p[0]),dn); }
-    if(!/^[+-]?(\\d+|\\d*\\.\\d+|\\d+\\.\\d*)$/.test(s)) return null; var neg=false; var t2=s; if(t2[0]==='-'){neg=true;t2=t2.slice(1);} else if(t2[0]==='+'){t2=t2.slice(1);}
-    var dot=t2.indexOf('.'); if(dot<0) return norm(BigInt(t2)*(neg?-1n:1n),1n); var ip=t2.slice(0,dot)||'0'; var fp=t2.slice(dot+1); if(fp.length>6) return null;
-    return norm(BigInt((ip+fp)||'0')*(neg?-1n:1n), 10n**BigInt(fp.length)); }
-  function canon(v){ if(v===null||typeof v!=='object') return JSON.stringify(v); if(Array.isArray(v)) return '['+v.map(canon).join(',')+']'; var ks=Object.keys(v).sort(); return '{'+ks.map(function(k){return JSON.stringify(k)+':'+canon(v[k]);}).join(',')+'}'; }
-  var state={idx:0, prog:{}, ans:{}, ord:{}, fb:{}};
-  pack.activities.forEach(function(a){ state.prog[a.id]={activityId:a.id,visited:false,skipped:false,help:false}; if(a.check) state.prog[a.id].check={checkId:a.check.id,validAttempts:0,firstIndependent:'none',firstOutcome:'none',hintBeforeFirst:false,revealBeforeFirst:false,anyHint:false,anyReveal:false,lastOutcome:'none',laterMatched:false,humanState:'not_checked'}; });
-  function submit(a){
-    var c=a.check; var cp=state.prog[a.id].check; if(cp.validAttempts>=20){ state.fb[a.id]='You have tried this many times. Review the material or ask your teacher for help.'; render(); return; }
-    var matched=null;
-    if(c.type==='SINGLE_CHOICE'){ var sel=state.ans[a.id]; if(!sel){ state.fb[a.id]='Choose one answer first.'; render(); return; } matched=(sel===c.correctOptionId); }
-    else if(c.type==='ORDER_SEQUENCE'){ var ids=state.ord[a.id]||c.items.map(function(i){return i.id;}); matched=ids.length===c.expectedOrder.length && ids.every(function(v,i){return v===c.expectedOrder[i];}); }
-    else if(c.type==='EXACT_NUMERIC'){ var pv=parseNum(state.ans[a.id]||''); if(!pv){ state.fb[a.id]='Enter an integer, decimal with a dot, or fraction with a positive denominator.'; render(); return; } var ev=norm(BigInt(c.expected.n),BigInt(c.expected.d)); matched=(pv[0]===ev[0]&&pv[1]===ev[1]); }
-    else { return; }
-    if(cp.validAttempts===0){ cp.firstOutcome=matched?'matched':'not_matched'; cp.firstIndependent=cp.hintBeforeFirst||cp.revealBeforeFirst?'none':cp.firstOutcome; }
-    else if(matched) cp.laterMatched=true;
-    cp.validAttempts+=1; cp.lastOutcome=matched?'matched':'not_matched'; if(cp.validAttempts===1) cp.lastOutcome=cp.firstOutcome;
-    state.prog[a.id].visited=true;
-    state.fb[a.id]=matched?'Matched the practice key. This is practice, not a grade.':(c.feedback||'Not yet. Review the material or ask for help.');
-    render();
-  }
-  function render(){
-    app.textContent='';
-    var h1=el('h1',null,pack.title); app.appendChild(h1);
-    app.appendChild(el('p','hint','Practice pack · about '+pack.estimatedMinutes+' minutes · '+pack.planStatus));
-    if(pack.humanActions && pack.humanActions.length){ var hc=el('div','card'); hc.appendChild(el('h2',null,'Please talk to your teacher')); var ul=el('ul'); pack.humanActions.forEach(function(t){ ul.appendChild(el('li',null,t)); }); hc.appendChild(ul); app.appendChild(hc); }
-    var a=pack.activities[state.idx];
-    if(!a){ var done=el('div','card'); done.appendChild(el('p',null,'No activities to practise right now. Your teacher will help you in person.')); app.appendChild(done); }
-    else {
-      var card=el('article','card');
-      card.appendChild(el('p','hint','Activity '+(state.idx+1)+' of '+pack.activities.length+' · '+(a.required?'Required':'Extra practice')+' · about '+a.estimatedMinutes+' min'));
-      card.appendChild(el('h2',null,a.title));
-      (a.texts||[]).forEach(function(t){ var p=el('p',null,t.text); p.style.whiteSpace='pre-wrap'; card.appendChild(p); card.appendChild(el('p','hint','Source: '+t.sourceLabel)); });
-      if(a.promptText) card.appendChild(el('p',null,a.promptText));
-      if(a.requiresTeacher) card.appendChild(el('div','issue','This step needs your teacher.'));
-      if(a.check){
-        var c=a.check; card.appendChild(el('p',null,c.prompt));
-        if(c.type==='SINGLE_CHOICE'){ (c.options||[]).forEach(function(o){ var lab=el('label',null,o.label); var inp=document.createElement('input'); inp.type='radio'; inp.name='ch-'+a.id; inp.checked=(state.ans[a.id]===o.id); inp.addEventListener('change',function(){ state.ans[a.id]=o.id; }); lab.insertBefore(inp,lab.firstChild); card.appendChild(lab); }); }
-        if(c.type==='ORDER_SEQUENCE'){ var ids=state.ord[a.id]||c.items.map(function(i){return i.id;}); var ol=el('ol'); ids.forEach(function(id){ var it=c.items.find(function(x){return x.id===id;}); ol.appendChild(el('li',null,it?it.label:id)); }); card.appendChild(ol);
-          ids.forEach(function(id,pos){ var it=c.items.find(function(x){return x.id===id;}); var b=document.createElement('button'); b.textContent='Move up: '+(it?it.label:id); b.className='secondary'; b.disabled=pos===0; b.addEventListener('click',function(){ var arr=(state.ord[a.id]||c.items.map(function(i){return i.id;})).slice(); var t2=arr[pos-1]; arr[pos-1]=arr[pos]; arr[pos]=t2; state.ord[a.id]=arr; render(); }); card.appendChild(b); card.appendChild(document.createTextNode(' ')); }); }
-        if(c.type==='EXACT_NUMERIC'){ var inp2=document.createElement('input'); inp2.type='text'; inp2.placeholder='Your answer'; inp2.value=state.ans[a.id]||''; inp2.addEventListener('input',function(){ state.ans[a.id]=inp2.value; }); card.appendChild(el('label',null,'Your answer')); card.appendChild(inp2); }
-        if(c.type==='HUMAN_CHECK'){ var bt=document.createElement('button'); bt.textContent='I tried this'; bt.className='secondary'; bt.addEventListener('click',function(){ state.prog[a.id].check.humanState='tried'; state.prog[a.id].visited=true; render(); }); card.appendChild(bt); var bh=document.createElement('button'); bh.textContent='I need some help'; bh.className='secondary'; bh.addEventListener('click',function(){ state.prog[a.id].check.humanState='needs_help'; state.prog[a.id].help=true; render(); }); card.appendChild(bh); }
-        else { var bs=document.createElement('button'); bs.textContent='Check my answer'; bs.addEventListener('click',function(){ submit(a); }); card.appendChild(bs); card.appendChild(document.createTextNode(' '));
-          if(c.hint){ var bh2=document.createElement('button'); bh2.textContent='Show hint'; bh2.className='secondary'; bh2.addEventListener('click',function(){ state.prog[a.id].check.hintBeforeFirst = state.prog[a.id].check.validAttempts===0; state.prog[a.id].check.anyHint=true; state.fb[a.id]='Hint: '+c.hint; render(); }); card.appendChild(bh2); card.appendChild(document.createTextNode(' ')); }
-          if(c.allowReveal){ var br=document.createElement('button'); br.textContent='Show practice answer'; br.className='secondary'; br.addEventListener('click',function(){ state.prog[a.id].check.revealBeforeFirst = state.prog[a.id].check.validAttempts===0; state.prog[a.id].check.anyReveal=true; state.fb[a.id]='Practice key shown by your choice.'; state.prog[a.id].visited=true; render(); }); card.appendChild(br); } }
-      } else { var bm=document.createElement('button'); bm.textContent='Mark as tried'; bm.addEventListener('click',function(){ state.prog[a.id].visited=true; render(); }); card.appendChild(bm); }
-      if(state.fb[a.id]) card.appendChild(el('div','issue',state.fb[a.id]));
-      var nav=document.createElement('p');
-      var bp=document.createElement('button'); bp.textContent='Previous'; bp.className='secondary'; bp.disabled=state.idx===0; bp.addEventListener('click',function(){ state.idx--; render(); }); nav.appendChild(bp); nav.appendChild(document.createTextNode(' '));
-      var bn=document.createElement('button'); bn.textContent='Next'; bn.className='secondary'; bn.disabled=state.idx>=pack.activities.length-1; bn.addEventListener('click',function(){ state.idx++; render(); }); nav.appendChild(bn); nav.appendChild(document.createTextNode(' '));
-      var bk=document.createElement('button'); bk.textContent='Skip for now'; bk.className='secondary'; bk.addEventListener('click',function(){ state.prog[a.id].skipped=true; state.prog[a.id].visited=false; render(); }); nav.appendChild(bk);
-      card.appendChild(nav);
-      var tried=pack.activities.filter(function(x){ return state.prog[x.id].visited; }).length;
-      card.appendChild(el('p','hint',tried+' of '+pack.activities.length+' activities tried. Estimates are guides, not countdowns.'));
-      app.appendChild(card);
-    }
-    var fin=el('div','card'); fin.appendChild(el('h2',null,'Return your work'));
-    fin.appendChild(el('p',null,'Download the small result file and give it to your teacher. It records only which activities you tried.'));
-    var bf=document.createElement('button'); bf.textContent='Download result file';
-    bf.addEventListener('click',function(){
-      var entries=pack.activities.map(function(x){ return state.prog[x.id]; });
-      var body={schemaVersion:1,appVersion:'0.1.0',packId:pack.packId,packHash:pack.packHash,resultId:'result_'+Date.now().toString(36),progress:entries};
-      if(pack.token) body.token=pack.token;
-      var sText=canon(body); var canonText=sText;
-      if(window.crypto&&window.crypto.subtle&&window.isSecureContext){ window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonText)).then(function(buf){ body.resultHash=Array.prototype.map.call(new Uint8Array(buf),function(b){return b.toString(16).padStart(2,'0');}).join(''); download(JSON.stringify(body,null,2)); }); }
-      else { body.resultHash='unavailable'; download(JSON.stringify(body,null,2)); }
-    });
-    fin.appendChild(bf);
-    var bp2=document.createElement('button'); bp2.textContent='Print'; bp2.className='secondary'; bp2.addEventListener('click',function(){ window.print(); }); fin.appendChild(document.createTextNode(' ')); fin.appendChild(bp2);
-    app.appendChild(fin);
-    function download(text){ var url=URL.createObjectURL(new Blob([text],{type:'application/json'})); var a2=document.createElement('a'); a2.href=url; a2.download='rejoin-result.json'; document.body.appendChild(a2); a2.click(); a2.remove(); setTimeout(function(){URL.revokeObjectURL(url);},1000); }
-  }
-  render();
-})();
+${STANDALONE_BUNDLE}
 <\/script>
 </body></html>`;
 }
+

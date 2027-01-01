@@ -164,4 +164,15 @@ export class IndexedDbAdapter implements StorageAdapter {
     }
     return {};
   }
+
+  async putReview(projectId: string, reviewId: string, value: unknown): Promise<void> {
+    const db = await this.getDb();
+    const tx = db.transaction('reviews', 'readwrite');
+    tx.objectStore('reviews').put({ key: keyOf(projectId, reviewId), value } satisfies Row);
+    await txDone(tx);
+  }
+
+  async listReviews(projectId: string): Promise<unknown[]> {
+    return this.allRows('reviews', projectId);
+  }
 }

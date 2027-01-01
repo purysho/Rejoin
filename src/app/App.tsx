@@ -1,7 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Studio, getAdapter } from './Studio.js';
 import { StudentPlayer } from '../student/player.js';
 import { buildDemoPackJson } from '../content/demo.js';
+import { ensureDemos } from './Studio.js';
+import { blankProject, duplicateSnapshot, isDemoProjectId } from '../content/projects.js';
+import { createBackup, parseBackup } from '../storage/backup.js';
+import type { ProjectSnapshot } from '../storage/adapter.js';
+import type { Project } from '../core/model/schemas.js';
 import { canonicalStringify, strictParseJson } from '../core/model/canonical.js';
 import { validatePackShape, type StudentPack } from '../core/recover/pack.js';
 import { sha256OfCanonical } from '../core/model/hash.js';
@@ -35,7 +40,7 @@ export function App(): React.JSX.Element {
     <div className="layout">
       <a className="skip-link" href="#main">Skip to main content</a>
       <header className="rail">
-        <a className="brand" href="#/home" aria-label="Rejoin home">
+        <a className="brand" href="#/home">
           <span className="brand-mark" aria-hidden="true">
             <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M4 20c6 0 6-8 12-8 4 0 6 2 10 2" stroke="#fff" strokeWidth="3" strokeLinecap="round"/><path d="M22 9l4 5-6 1" fill="#F2C078"/></svg>
           </span>
@@ -51,7 +56,7 @@ export function App(): React.JSX.Element {
           <div className="nav-label">Support</div>
           <a href="#/help" aria-current={view === 'help' ? 'page' : undefined}><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.5V14"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg><span className="nav-text">Help &amp; settings</span></a>
         </nav>
-        <div className="rail-foot"><strong>Private by design</strong><br />Works offline · Nothing leaves this device<br />Technical preview 0.1.0</div>
+        <div className="rail-foot"><strong>Private by design</strong><br />Works offline · Nothing leaves this device<br />Technical preview 0.2.0</div>
       </header>
       <main id="main" className="main" tabIndex={-1}>
         <div className="content">
@@ -96,28 +101,191 @@ function Home(): React.JSX.Element {
 }
 
 function ProjectsHome(): React.JSX.Element {
-  const projects = [
-    { id: 'maths-demo', subject: 'Maths', title: 'Multi-step equations', blurb: 'Inverse operations, expanding brackets and collecting like terms — the chain behind solving multi-step equations.' },
-    { id: 'history-demo', subject: 'History · fictional', title: 'Interpreting a historical claim', blurb: 'Provenance, chronology and corroboration using the invented town of Harbourton. All sources fictional.' },
-    { id: 'science-demo', subject: 'Science · simulation', title: 'Planning fair comparisons', blurb: 'Variables, fair tests and honest recording in a digital toy model — no real experiment involved.' },
-    { id: 'english-demo', subject: 'English', title: 'Evidence-supported paragraph', blurb: 'Observation versus inference, choosing evidence, then claim → evidence → explanation.' },
-  ];
+  const [items, setItems] = useState<Array<{ id: string; title: string; archived: boolean; revision: number }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameTitle, setRenameTitle] = useState('');
+
+  const refresh = useCallback(async (): Promise<void> => {
+    try {
+      const adapter = await getAdapter();
+      await ensureDemos(adapter);
+      const list = await adapter.listProjects();
+      setItems(list);
+    } catch {
+      setError('Could not load your project library from this browser profile.');
+    } finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const visible = items.filter((i) => showArchived || !i.archived);
+  const ordered = [...visible].sort((a, b) => Number(isDemoProjectId(b.id)) - Number(isDemoProjectId(a.id)) || a.title.localeCompare(b.title));
+
+  const createBlank = async (): Promise<void> => {
+    if (!newTitle.trim()) { setError('Give the new project a title first.'); return; }
+    try {
+      const adapter = await getAdapter();
+      const snap = blankProject(newTitle, newDesc);
+      const r = await adapter.putProject(snap, 0);
+      if (r === 'conflict') { setError('Could not create the project (ID clash). Please try again.'); return; }
+      window.location.hash = `#/project/${(snap.project as Project).id}`;
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not create the project.'); }
+  };
+
+  const duplicate = async (id: string): Promise<void> => {
+    try {
+      const adapter = await getAdapter();
+      const snap = await adapter.getProject(id);
+      if (!snap) { setError('Project not found.'); return; }
+      const copy = duplicateSnapshot(snap);
+      await adapter.putProject(copy, 0);
+      await refresh();
+    } catch { setError('Could not duplicate that project.'); }
+  };
+
+  const toggleArchive = async (id: string, archived: boolean): Promise<void> => {
+    try {
+      const adapter = await getAdapter();
+      const snap = await adapter.getProject(id);
+      if (!snap) return;
+      const p = snap.project as Project;
+      const next: ProjectSnapshot = { ...snap, project: { ...p, archived, updatedAt: new Date().toISOString(), revision: p.revision + 1 } };
+      const r = await adapter.putProject(next, p.revision);
+      if (r === 'conflict') { setError('That project changed elsewhere — refresh the library and try again.'); return; }
+      await refresh();
+    } catch { setError('Could not update that project.'); }
+  };
+
+  const rename = async (id: string): Promise<void> => {
+    const t = renameTitle.trim();
+    if (!t) return;
+    try {
+      const adapter = await getAdapter();
+      const snap = await adapter.getProject(id);
+      if (!snap) return;
+      const p = snap.project as Project;
+      const next: ProjectSnapshot = { ...snap, project: { ...p, title: t.slice(0, 120), updatedAt: new Date().toISOString(), revision: p.revision + 1 } };
+      const r = await adapter.putProject(next, p.revision);
+      if (r === 'conflict') { setError('That project changed elsewhere — refresh the library and try again.'); return; }
+      setRenaming(null);
+      await refresh();
+    } catch { setError('Could not rename that project.'); }
+  };
+
+  const remove = async (id: string, title: string): Promise<void> => {
+    if (!window.confirm(`Delete project “${title}” from this device? Exported pack files are not recalled. This cannot be undone without a backup.`)) return;
+    try {
+      const adapter = await getAdapter();
+      await adapter.deleteProject(id);
+      await refresh();
+    } catch { setError('Could not delete that project.'); }
+  };
+
+  const exportBackup = async (): Promise<void> => {
+    try {
+      const adapter = await getAdapter();
+      const snaps: ProjectSnapshot[] = [];
+      for (const i of items) { const s = await adapter.getProject(i.id); if (s) snaps.push(s); }
+      if (!snaps.length) { setError('No projects to back up yet.'); return; }
+      const text = await createBackup(snaps);
+      const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `rejoin-backup-${new Date().toISOString().slice(0, 10)}.rejoin-backup.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setError('Could not create a backup.'); }
+  };
+
+  const restoreBackup = async (f: File | undefined): Promise<void> => {
+    if (!f) return;
+    try {
+      const adapter = await getAdapter();
+      const parsed = await parseBackup(await f.text());
+      if (!parsed.ok) { setError(`Backup rejected: ${parsed.issues.join('; ')}. Existing projects are untouched.`); return; }
+      let restored = 0;
+      for (const proj of parsed.envelope.projects) {
+        const id = (proj.project as Project).id;
+        const existing = await adapter.getProject(id);
+        // Backups store older revisions than live data in a single transaction per
+        // project; put the backup at its own revision when new, else at current+1
+        // with the backup content (explicit restore = replace, no silent merge).
+        if (!existing) {
+          await adapter.putProject(proj, 0);
+        } else {
+          const cur = existing.project as Project;
+          const replaced: ProjectSnapshot = { ...proj, project: { ...(proj.project as Project), revision: cur.revision + 1 } };
+          await adapter.putProject(replaced, cur.revision);
+        }
+        restored++;
+      }
+      setError(null);
+      await refresh();
+      window.alert(`Backup restored: ${restored} project(s). Existing live projects with the same ID were replaced exactly as in the backup (no merging).`);
+    } catch { setError('Could not restore that backup file.'); }
+  };
+
   return (
     <>
       <p className="eyebrow">Teacher workspace</p>
       <h1>Projects</h1>
-      <p className="lede">Projects live only in this browser profile. Open an illustrative example to see a complete pack — then make it your own.</p>
-      <div className="project-grid" style={{ marginTop: 20 }}>
-        {projects.map((pr) => (
-          <a key={pr.id} className="project-card" href={`#/project/${pr.id}`}>
-            <span className="subject">{pr.subject}</span>
-            <h3>{pr.title}</h3>
-            <p>{pr.blurb}</p>
-            <p style={{ marginTop: 12, color: 'var(--primary)', fontWeight: 650 }}>Open project →</p>
-          </a>
-        ))}
+      <p className="lede">Your projects live only in this browser profile. Start blank with your own material, or open a read-only demo template and create an editable copy.</p>
+      {error && <p role="alert" className="issue">{error}</p>}
+      <div className="card" style={{ marginTop: 20 }}>
+        <h2 style={{ marginTop: 0 }}>New blank project</h2>
+        <label htmlFor="np-title">Project title</label>
+        <input id="np-title" value={newTitle} maxLength={120} onChange={(e) => setNewTitle(e.target.value)} placeholder="e.g. Year 8 catch-up — autumn term" style={{ width: '100%' }} />
+        <label htmlFor="np-desc">Description (private, optional)</label>
+        <input id="np-desc" value={newDesc} maxLength={880} onChange={(e) => setNewDesc(e.target.value)} style={{ width: '100%' }} />
+        <p><button type="button" disabled={!newTitle.trim()} onClick={() => void createBlank()}>Create project</button></p>
       </div>
-      <p className="hint" style={{ marginTop: 18 }}>Illustrative content — educator review pending before real classroom use.</p>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '16px 0' }}>
+        <label style={{ fontWeight: 400, display: 'inline' }}>
+          <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived projects
+        </label>
+        <button type="button" className="secondary" onClick={() => void exportBackup()}>Download backup (unencrypted)</button>
+        <label className="btn secondary" style={{ display: 'inline-block' }}>Restore backup
+          <input type="file" accept=".json" aria-label="Restore backup file" style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}
+            onChange={(e) => { void restoreBackup(e.target.files?.[0]); e.target.value = ''; }} />
+        </label>
+      </div>
+      {loading && <p role="status"><span className="spinner" aria-hidden="true" />Loading your project library…</p>}
+      {!loading && visible.length === 0 && (
+        <div className="card empty-state"><p className="empty-title">No projects shown</p><p>Create a blank project above, or tick “Show archived” if you archived everything.</p></div>
+      )}
+      <div className="project-grid" style={{ marginTop: 8 }}>
+        {ordered.map((pr) => {
+          const demo = isDemoProjectId(pr.id);
+          return (
+          <div key={pr.id} className="project-card">
+            <span className="subject">{demo ? 'Demo template · read-only' : pr.archived ? 'Archived' : 'Your project'}</span>
+            <h3>{pr.title}</h3>
+            {renaming === pr.id ? (
+              <p>
+                <label htmlFor={`rn-${pr.id}`}>New title</label>
+                <input id={`rn-${pr.id}`} value={renameTitle} maxLength={120} onChange={(e) => setRenameTitle(e.target.value)} style={{ width: '100%' }} />
+                <span style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                  <button type="button" disabled={!renameTitle.trim()} onClick={() => void rename(pr.id)}>Save rename</button>
+                  <button type="button" className="secondary" onClick={() => setRenaming(null)}>Cancel</button>
+                </span>
+              </p>
+            ) : (
+              <p style={{ marginTop: 12, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <a className="btn" href={`#/project/${pr.id}`} style={{ textDecoration: 'none' }}>Open project →</a>
+                {!demo && <button type="button" className="secondary" onClick={() => { setRenaming(pr.id); setRenameTitle(pr.title); }}>Rename</button>}
+                <button type="button" className="secondary" onClick={() => void duplicate(pr.id)}>{demo ? 'Create editable copy' : 'Duplicate'}</button>
+                {!demo && <button type="button" className="secondary" onClick={() => void toggleArchive(pr.id, !pr.archived)}>{pr.archived ? 'Unarchive' : 'Archive'}</button>}
+                {!demo && <button type="button" className="danger" onClick={() => void remove(pr.id, pr.title)}>Delete</button>}
+              </p>
+            )}
+          </div>);
+        })}
+      </div>
+      <p className="hint" style={{ marginTop: 18 }}>Demo content is illustrative — educator review pending before real classroom use. Backups are unencrypted JSON; store them somewhere safe.</p>
     </>
   );
 }
@@ -252,7 +420,7 @@ function HelpView(): React.JSX.Element {
     <>
       <p className="eyebrow">Support</p><h1>Help &amp; settings</h1>
       <div className="card"><h2>About this preview</h2>
-      <p>Version 0.1.0 technical preview. Local-first: projects live in this browser/desktop profile only. Backups are unencrypted — store them somewhere safe.</p></div>
+      <p>Version 0.2.0 technical preview. Local-first: projects live in this browser/desktop profile only. Backups are unencrypted — store them somewhere safe.</p></div>
       <div className="card"><h2>Supported material</h2>
       <p>Pasted text, UTF-8 text files, PDFs with selectable text, and PowerPoint slides with extractable text (up to 50 MB). Images, diagrams, animations, speaker notes and spoken explanation may not be captured — always check excerpts against the original.</p></div>
       <div className="card"><h2>Verification</h2>

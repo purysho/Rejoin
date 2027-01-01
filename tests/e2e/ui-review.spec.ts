@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 // axe-core is injected into the page (no @axe-core/playwright dependency added).
 const axeSource = readFileSync('node_modules/axe-core/axe.min.js', 'utf8');
@@ -24,5 +24,7 @@ for (const [name, hash] of shots) {
     const results = await page.evaluate(async () => await (window as unknown as { axe: { run: (o: object) => Promise<{ violations: Array<{ id: string; impact: string | null; nodes: unknown[] }> }> } }).axe.run({}));
     const summary = results.violations.map((v: { id: string; impact: string | null; nodes: unknown[] }) => `${v.id} (${v.impact}): ${v.nodes.length} node(s)`).join('; ');
     test.info().annotations.push({ type: 'axe', description: `${name}: ${summary || 'no violations'}` });
+    const serious = results.violations.filter((v: { impact: string | null }) => v.impact === 'serious' || v.impact === 'critical');
+    expect(serious, `${name} serious/critical axe violations: ${summary}`).toEqual([]);
   });
 }

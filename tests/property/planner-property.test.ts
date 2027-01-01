@@ -5,6 +5,11 @@ import { validateGraph } from '../../src/core/map/validate.js';
 import { parseExactNumeric, normalizeRational, rationalsEqual } from '../../src/core/verify/rational.js';
 import { nowIso } from '../../src/core/model/time.js';
 import type { Edge, Lesson, Objective, PlanningRequest, Recipe, Step } from '../../src/core/model/schemas.js';
+import { validatePlanningRequest } from '../../src/core/model/schemas.js';
+import { buildResult, parseAndVerifyResult } from '../../src/core/reconnect/reconnect.js';
+import { buildFourFormatPack } from '../fixtures/four-format-pack.js';
+import { initialPupilState, progressEntries } from '../../src/student/controller.js';
+import { APP_VERSION } from '../../src/core/model/limits.js';
 
 const NOW = nowIso();
 
@@ -78,13 +83,13 @@ const baseReq = (g: Gen, budget: number): PlanningRequest => ({
 });
 
 describe('Property: seeded bounded graphs vs independent oracle', () => {
-  it('300 valid graphs: oracle clean, within budget, deterministic, shuffle-invariant hash', async () => {
+  it('1000 valid graphs: oracle clean, within budget, deterministic, shuffle-invariant hash', async () => {
     const r = rng(0xC0FFEE);
     let complete = 0;
     let partial = 0;
     let unresolved = 0;
     let empty = 0;
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 1000; i++) {
       const g = genGraph(r);
       const budget = int(r, 5, 40);
       const inp = toInputs(g);
@@ -96,7 +101,7 @@ describe('Property: seeded bounded graphs vs independent oracle', () => {
       // Determinism: recompute identical.
       const again = await computePlan(baseReq(g, budget), inp);
       expect(again.semanticHash).toBe(plan.semanticHash);
-      if (i % 10 === 0) {
+      if (i % 2 === 0) { // 500 shuffle/fingerprint comparisons over 1000 graphs
         // Shuffled input collections -> same semantic hash.
         const shuffled: PlannerInputs = {
           ...inp,
@@ -114,9 +119,9 @@ describe('Property: seeded bounded graphs vs independent oracle', () => {
       else if (plan.outcome === 'COMPLETE_EMPTY') empty++;
     }
     // Record actual distribution (not a pass criterion beyond exercising outcomes).
-    console.info(`property graphs: COMPLETE=${complete} PARTIAL=${partial} UNRESOLVED=${unresolved} COMPLETE_EMPTY=${empty} total=300`);
-    expect(complete + partial + unresolved + empty).toBe(300);
-  }, 120_000);
+    console.info(`property graphs: COMPLETE=${complete} PARTIAL=${partial} UNRESOLVED=${unresolved} COMPLETE_EMPTY=${empty} total=1000`);
+    expect(complete + partial + unresolved + empty).toBe(1000);
+  }, 300_000);
 
   it('500 rational normalization/equality cases', () => {
     const r = rng(0x5EED);
@@ -135,9 +140,9 @@ describe('Property: seeded bounded graphs vs independent oracle', () => {
     }
   });
 
-  it('200 invalid mutations still terminate with oracle-clean or INVALID outcome', async () => {
+  it('500 invalid mutations still terminate with oracle-clean or INVALID outcome', async () => {
     const r = rng(0xBAD5EED);
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 500; i++) {
       const g = genGraph(r);
       // Mutate: random budget incl. invalid range, random edge reversal.
       const budget = int(r, 0, 95);
@@ -150,5 +155,44 @@ describe('Property: seeded bounded graphs vs independent oracle', () => {
         expect(oracleValidatePlan(plan, inp.recipes)).toEqual([]);
       }
     }
+  }, 300_000);
+  it('200 schema mutations of a valid planning request are rejected', () => {
+    const r = rng(0x5CEA);
+    const g = genGraph(r);
+    const valid = baseReq(g, 20);
+    expect(validatePlanningRequest(valid).ok).toBe(true);
+    const mutations: Array<(o: Record<string, unknown>) => void> = [
+      (o) => { o['budgetMinutes'] = -1; },
+      (o) => { o['mode'] = 'BOGUS'; },
+      (o) => { o['targetObjectiveIds'] = 't'; },
+      (o) => { o['unexpectedKey'] = 1; },
+      (o) => { delete o['id']; },
+      (o) => { o['dispositions'] = [{ objectiveId: 'a' }]; },
+      (o) => { o['locale'] = 42; },
+      (o) => { o['revision'] = 'one'; },
+    ];
+    for (let i = 0; i < 200; i++) {
+      const copy = structuredClone(valid) as unknown as Record<string, unknown>;
+      mutations[i % mutations.length]!(copy);
+      expect(validatePlanningRequest(copy).ok).toBe(false);
+    }
+  });
+
+  it('100 import fuzz mutations of a valid result file never verify', async () => {
+    const r = rng(0xF022);
+    const pack = await buildFourFormatPack();
+    const result = await buildResult(pack, progressEntries(pack, initialPupilState(pack)), APP_VERSION, 'result_fuzz_1');
+    const validJson = JSON.stringify(result);
+    expect((await parseAndVerifyResult(validJson)).ok).toBe(true);
+    for (let i = 0; i < 100; i++) {
+      let mutated = validJson;
+      const at = int(r, 0, validJson.length - 1);
+      const ch = String.fromCharCode(33 + int(r, 0, 90));
+      mutated = mutated.slice(0, at) + (mutated[at] === ch ? 'X' : ch) + mutated.slice(at + 1);
+      if (i % 10 === 9) mutated = mutated.slice(0, Math.max(1, at)); // truncation
+      const parsed = await parseAndVerifyResult(mutated);
+      expect(parsed.ok).toBe(false);
+    }
   }, 120_000);
+
 });

@@ -1,0 +1,42 @@
+# Installed skills (verified on disk)
+
+Base directory: `.agents/skills/` — 38 skills, each with a `SKILL.md`.
+
+- binary-analysis-patterns — .agents/skills/binary-analysis-patterns/SKILL.md
+- differential-review — .agents/skills/differential-review/SKILL.md
+- frida-17 — .agents/skills/frida-17/SKILL.md
+- frontend-design — .agents/skills/frontend-design/SKILL.md
+- ghidra-headless — .agents/skills/ghidra-headless/SKILL.md
+- ghidra-reverse — .agents/skills/ghidra-reverse/SKILL.md
+- har-api-reverse-engineering — .agents/skills/har-api-reverse-engineering/SKILL.md
+- headless-ghidra-batch-decompile — .agents/skills/headless-ghidra-batch-decompile/SKILL.md
+- ilspy-decompile — .agents/skills/ilspy-decompile/SKILL.md
+- malware-analysis — .agents/skills/malware-analysis/SKILL.md
+- openspec-apply-change — .agents/skills/openspec-apply-change/SKILL.md
+- openspec-archive-change — .agents/skills/openspec-archive-change/SKILL.md
+- openspec-explore — .agents/skills/openspec-explore/SKILL.md
+- openspec-propose — .agents/skills/openspec-propose/SKILL.md
+- property-based-testing — .agents/skills/property-based-testing/SKILL.md
+- protocol-reverse-engineering — .agents/skills/protocol-reverse-engineering/SKILL.md
+- rea-analysis-optimization — .agents/skills/rea-analysis-optimization/SKILL.md
+- rea-artifact-format — .agents/skills/rea-artifact-format/SKILL.md
+- rea-bug-fix — .agents/skills/rea-bug-fix/SKILL.md
+- rea-changelog-update — .agents/skills/rea-changelog-update/SKILL.md
+- rea-ci-tests-audit — .agents/skills/rea-ci-tests-audit/SKILL.md
+- rea-tool-design — .agents/skills/rea-tool-design/SKILL.md
+- rev-frida — .agents/skills/rev-frida/SKILL.md
+- reverse-api-engineer — .agents/skills/reverse-api-engineer/SKILL.md
+- reverse-engineer-anything — .agents/skills/reverse-engineer-anything/SKILL.md
+- reverse-engineering — .agents/skills/reverse-engineering/SKILL.md
+- speckit-analyze — .agents/skills/speckit-analyze/SKILL.md
+- speckit-checklist — .agents/skills/speckit-checklist/SKILL.md
+- speckit-clarify — .agents/skills/speckit-clarify/SKILL.md
+- speckit-constitution — .agents/skills/speckit-constitution/SKILL.md
+- speckit-implement — .agents/skills/speckit-implement/SKILL.md
+- speckit-plan — .agents/skills/speckit-plan/SKILL.md
+- speckit-specify — .agents/skills/speckit-specify/SKILL.md
+- speckit-tasks — .agents/skills/speckit-tasks/SKILL.md
+- systematic-debugging — .agents/skills/systematic-debugging/SKILL.md
+- verification-before-completion — .agents/skills/verification-before-completion/SKILL.md
+- web-design-guidelines — .agents/skills/web-design-guidelines/SKILL.md
+- webapp-testing — .agents/skills/webapp-testing/SKILL.md

@@ -7,6 +7,7 @@ export class MemoryAdapter implements StorageAdapter {
   private projects = new Map<string, ProjectSnapshot>();
   private packs = new Map<string, string>();
   private settings = new Map<string, string>();
+  private reviews = new Map<string, unknown>();
 
   async init(): Promise<void> { /* nothing */ }
 
@@ -38,5 +39,12 @@ export class MemoryAdapter implements StorageAdapter {
   async deletePack(id: string): Promise<void> { this.packs.delete(id); }
   async getSetting(key: string): Promise<string | null> { return this.settings.get(key) ?? null; }
   async setSetting(key: string, value: string): Promise<void> { this.settings.set(key, value); }
+  async putReview(projectId: string, reviewId: string, value: unknown): Promise<void> {
+    this.reviews.set(`${projectId}\u0000${reviewId}`, clone(value));
+  }
+  async listReviews(projectId: string): Promise<unknown[]> {
+    const prefix = `${projectId}\u0000`;
+    return [...this.reviews.entries()].filter(([k]) => k.startsWith(prefix)).map(([, v]) => clone(v));
+  }
   async estimate() { return {}; }
 }

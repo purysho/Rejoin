@@ -140,6 +140,13 @@ export function topoOrder(
   return order;
 }
 
+/** Exact scope binding for dispositions (Studio uses the same formula):
+ * sorted target IDs joined with '+' and '|' + mode. An acceptance recorded
+ * for a different target set/mode is stale and must not be honoured. */
+export function scopeTargetFingerprintFor(targetObjectiveIds: readonly string[], mode: PlanningRequest['mode']): string {
+  return [...targetObjectiveIds].sort().join('+') + '|' + mode;
+}
+
 export async function computePlan(req: PlanningRequest, inputs: PlannerInputs): Promise<RecoveryPlan> {
   const invalidReasons: string[] = [];
   const setupIssues: string[] = [];
@@ -165,6 +172,18 @@ export async function computePlan(req: PlanningRequest, inputs: PlannerInputs): 
       const prev = seen.get(d.objectiveId);
       if (prev && prev !== d.status) invalidReasons.push('REQUEST_CONFLICT');
       seen.set(d.objectiveId, d.status);
+    }
+  }
+
+  // G09/R07: an ACCEPTED disposition is scoped to the exact target set and
+  // mode it was confirmed for. If targets/mode changed, the acceptance is
+  // stale -> request INVALID (no scheduling) until the teacher re-confirms.
+  {
+    const expectedFp = scopeTargetFingerprintFor(req.targetObjectiveIds, req.mode);
+    for (const d of req.dispositions) {
+      if (d.status === 'ACCEPTED_FOR_THIS_PLAN' && d.scopeTargetFingerprint !== expectedFp) {
+        invalidReasons.push('DISPOSITION_SCOPE_STALE');
+      }
     }
   }
 

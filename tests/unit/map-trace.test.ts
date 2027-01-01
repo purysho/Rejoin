@@ -21,7 +21,7 @@ const edge = (from: string, to: string, opts: Partial<Edge> = {}): Edge =>
 const request = (overrides: Partial<PlanningRequest>): PlanningRequest =>
   ({ id: 'req1', projectId: 'p1', projectRevision: 1, mode: 'MAPPED', targetObjectiveIds: ['t'], missedLessonIds: [], explicitNeedObjectiveIds: [], dispositions: [], targetNoPrereqConfirmedIds: [], budgetMinutes: 30, optionalPractice: false, locale: 'en-GB', contentHash: 'a'.repeat(64), revision: 1, modifiedAt: NOW, ...overrides });
 const disp = (objectiveId: string, status: Disposition['status']): Disposition =>
-  ({ objectiveId, objectiveRevision: 1, status, reason: 'teacher decision', decisionAt: NOW, scopeTargetFingerprint: 'fp1' });
+  ({ objectiveId, objectiveRevision: 1, status, reason: 'teacher decision', decisionAt: NOW, scopeTargetFingerprint: 't|MAPPED' });
 function inputs(objectives: Objective[], lessons: Lesson[], edges: Edge[], recipes: Recipe[]): PlannerInputs {
   return {
     objectives: new Map(objectives.map((o) => [o.id, o])),
@@ -136,7 +136,7 @@ describe('M05–M18 trace/planner scope', () => {
     const inp = inputs(objs, lessons, [edge('a', 'b'), edge('b', 't')], recs);
     const plan = await computePlan(request({
       mode: 'DIRECT', targetObjectiveIds: [], missedLessonIds: ['l1', 'l2'],
-      dispositions: [disp('a', 'ACCEPTED_FOR_THIS_PLAN'), disp('b', 'ACCEPTED_FOR_THIS_PLAN')],
+      dispositions: [{...disp('a', 'ACCEPTED_FOR_THIS_PLAN'), scopeTargetFingerprint: '|DIRECT'}, {...disp('b', 'ACCEPTED_FOR_THIS_PLAN'), scopeTargetFingerprint: '|DIRECT'}],
     }), inp);
     expect(plan.outcome).toBe('COMPLETE_EMPTY');
     expect(plan.scheduledRequired).toHaveLength(0);
@@ -156,7 +156,7 @@ describe('M05–M18 trace/planner scope', () => {
     const inp = inputs(objs, lessons, [edge('a', 'b'), edge('b', 't'), edge('a', 't2')], recs);
     const plan = await computePlan(request({
       targetObjectiveIds: ['t', 't2'], missedLessonIds: ['l1', 'l2'],
-      dispositions: [disp('b', 'ACCEPTED_FOR_THIS_PLAN')],
+      dispositions: [{...disp('b', 'ACCEPTED_FOR_THIS_PLAN'), scopeTargetFingerprint: 't+t2|MAPPED'}],
     }), inp);
     // B accepted cuts A only for t; t2 still needs A.
     expect(plan.trace.find((t) => t.objectiveId === 'a')?.neededForTargetIds).toContain('t2');
@@ -193,6 +193,10 @@ describe('M05–M18 trace/planner scope', () => {
     // Planner records disposition fingerprint in semantic hash input; a changed fingerprint
     // changes the semantic hash (decision is scope-bound, not silently portable).
     const fresh = await computePlan(request({ missedLessonIds: ['l1', 'l2'], dispositions: [disp('a', 'ACCEPTED_FOR_THIS_PLAN')] }), inp);
+    expect(plan.outcome).toBe('INVALID');
+    expect(plan.invalidReasons).toContain('DISPOSITION_SCOPE_STALE');
+    expect(plan.scheduledRequired).toHaveLength(0);
+    expect(fresh.outcome).not.toBe('INVALID');
     expect(plan.semanticHash).not.toBe(fresh.semanticHash);
   });
   it('M18 missing approved excerpt -> MISSING_MATERIAL and downstream blocked', async () => {

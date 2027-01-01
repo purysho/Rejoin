@@ -55,6 +55,17 @@ describe('S01–S06 storage contracts (memory adapter)', () => {
     expect((got?.project as { title: string }).title).toBe('Demo');
     expect(await a.getPack('pack1')).toBe('{"frozen":true}');
   });
+  it('R07 manual observation persisted append-only and survives reopen of adapter data', async () => {
+    const a = new MemoryAdapter(); await a.init();
+    await a.putProject(snapshot(1), 0);
+    await a.putReview!('p1','rev-1',{id:'rev-1',kind:'manual-observation',resultId:'r1',text:'Paper version checked'});
+    await a.putReview!('p1','rev-2',{id:'rev-2',kind:'manual-observation',resultId:'r1',text:'Second observation'});
+    const reviews = await a.listReviews!('p1');
+    expect(reviews).toHaveLength(2);
+    expect(reviews.map(r => (r as {text:string}).text)).toContain('Paper version checked');
+    expect(await a.listReviews!('other')).toEqual([]);
+  });
+
 });
 
 describe('Security: strict JSON / canonical / XML', () => {

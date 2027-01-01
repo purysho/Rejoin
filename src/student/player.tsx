@@ -1,27 +1,9 @@
 import { useMemo, useState } from 'react';
-import type { StudentPack, PackActivity } from '../core/recover/pack.js';
+import type { StudentPack } from '../core/recover/pack.js';
 import { verifyPackHash } from '../core/recover/pack.js';
-import { emptyCheckProgress, submitCheck, type ActivityProgress, type CheckProgress } from '../core/verify/reducer.js';
-import { parseExactNumeric, rationalsEqual } from '../core/verify/rational.js';
-import type { Check } from '../core/model/schemas.js';
+import { pupilReduce, initialPupilState, progressEntries, type PupilState, type PupilAction } from './controller.js';
+import { APP_VERSION } from '../core/model/limits.js';
 import { buildResult, type StudentResult } from '../core/reconnect/reconnect.js';
-
-function packCheckToDomain(a: PackActivity): Check | null {
-  if (!a.check) return null;
-  const c = a.check;
-  return {
-    id: c.id, revision: 1, projectId: 'pack', objectiveId: 'pack',
-    prompt: c.prompt, type: c.type,
-    ...(c.options ? { options: c.options.map((o) => ({ id: o.id, label: o.label, ...(o.feedback !== undefined ? { feedback: o.feedback } : {}) })) } : {}),
-    ...(c.correctOptionId !== undefined ? { correctOptionId: c.correctOptionId } : {}),
-    ...(c.items ? { items: c.items } : {}),
-    ...(c.expectedOrder ? { expectedOrder: c.expectedOrder } : {}),
-    ...(c.expected ? { expectedRational: c.expected } : {}),
-    ...(c.hint !== undefined ? { hint: c.hint } : {}),
-    ...(c.feedback !== undefined ? { feedback: c.feedback } : {}),
-    allowReveal: c.allowReveal, approvedRevision: 1, modifiedAt: '',
-  };
-}
 
 export function downloadText(filename: string, text: string, mime = 'application/json'): void {
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
@@ -32,84 +14,30 @@ export function downloadText(filename: string, text: string, mime = 'application
 }
 
 export function StudentPlayer({ pack, onResult }: { pack: StudentPack; onResult?: (r: StudentResult) => void }): React.JSX.Element {
-  const [idx, setIdx] = useState(0);
-  const [progress, setProgress] = useState<Record<string, ActivityProgress>>({});
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [order, setOrder] = useState<Record<string, string[]>>({});
-  const [feedback, setFeedback] = useState<Record<string, string>>({});
-  const [hintsUsed, setHintsUsed] = useState<Record<string, boolean>>({});
-  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [state, setState] = useState<PupilState>(() => initialPupilState(pack));
   const [hashOk, setHashOk] = useState<boolean | null>(null);
   const [resultJson, setResultJson] = useState<string | null>(null);
   const [resultObj, setResultObj] = useState<StudentResult | null>(null);
 
   useMemo(() => { void verifyPackHash(pack).then(setHashOk).catch(() => setHashOk(false)); }, [pack]);
+  const dispatch = (a: PupilAction): void => setState((s) => pupilReduce(pack, s, a));
   const activities = pack.activities;
+  const idx = state.idx;
   const current = activities[idx];
+  const progress = state.progress;
+  const answers = state.answers;
+  const order = state.order;
+  const feedback = state.feedback;
   const support = pack.planStatus === 'SUPPORT_NOTE' || pack.planStatus === 'COMPLETE_EMPTY';
-
   const tried = activities.filter((a) => progress[a.id]?.visited).length;
   const requiredTotal = activities.filter((a) => a.required).length;
 
-  const setAct = (id: string, patch: Partial<ActivityProgress>): void => {
-    setProgress((prev) => {
-      const base: ActivityProgress = prev[id] ?? { activityId: id, visited: false, skipped: false, help: false };
-      return { ...prev, [id]: { ...base, ...patch, skipped: patch.skipped ?? (patch.visited ? false : base.skipped) } };
-    });
-  };
-
-  const domainCheck = current ? packCheckToDomain(current) : null;
-
-  const submit = (): void => {
-    if (!current || !domainCheck) return;
-    const cp: CheckProgress = progress[current.id]?.check ?? emptyCheckProgress(current.check!.id);
-    const hintUsed = hintsUsed[current.id] === true;
-    const answer: { selectedOptionId?: string; orderIds?: string[]; numericText?: string } = current.check!.type === 'SINGLE_CHOICE'
-      ? { selectedOptionId: answers[current.id] ?? '' }
-      : current.check!.type === 'ORDER_SEQUENCE'
-        ? { orderIds: order[current.id] ?? current.check!.items?.map((i) => i.id) ?? [] }
-        : { numericText: answers[current.id] ?? '' };
-    const r = submitCheck(domainCheck, cp, answer, { hintUsedBefore: hintUsed, anyHint: hintUsed, revealUsedBefore: revealed[current.id] === true, anyReveal: revealed[current.id] === true });
-    if (r.ok) {
-      setFeedback((f) => ({ ...f, [current.id]: r.matched ? 'Matched the practice key. Well done — this is practice, not a grade.' : (r.feedback ?? 'Not yet.') }));
-      setAct(current.id, { visited: true, check: r.progress });
-    } else {
-      setFeedback((f) => ({ ...f, [current.id]: r.message }));
-      if (r.code !== 'INVALID_INPUT') setAct(current.id, { visited: true, check: r.progress });
-    }
-  };
-
-  const reveal = (): void => {
-    if (!current?.check) return;
-    setRevealed((r) => ({ ...r, [current.id]: true }));
-    const c = current.check;
-    const key = c.type === 'SINGLE_CHOICE' ? `Correct choice: ${c.options?.find((o) => o.id === c.correctOptionId)?.label ?? ''}`
-      : c.type === 'ORDER_SEQUENCE' ? `Order: ${(c.expectedOrder ?? []).map((id) => c.items?.find((i) => i.id === id)?.label ?? id).join(' → ')}`
-      : c.type === 'EXACT_NUMERIC' && c.expected ? `Answer: ${c.expected.d === '1' ? c.expected.n : `${c.expected.n}/${c.expected.d}`}`
-      : 'Discuss this with your teacher.';
-    setFeedback((f) => ({ ...f, [current.id]: `Practice key — ${key}` }));
-    // Reveal counts as assistance on a future first attempt (reducer handles via opts);
-    // if no attempt yet, record progress shell without inventing an attempt by leaving check absent
-    // but marking anyReveal through a zero-attempt progress would violate invariants, so only flag visited.
-    setAct(current.id, { visited: true });
-  };
-
   const finish = async (): Promise<void> => {
-    const entries: ActivityProgress[] = activities.map((a) => progress[a.id] ?? { activityId: a.id, visited: false, skipped: false, help: false });
-    const result = await buildResult(pack, entries, '0.1.0');
+    const result = await buildResult(pack, progressEntries(pack, state), APP_VERSION);
     setResultObj(result);
     setResultJson(JSON.stringify(result, null, 2));
     onResult?.(result);
   };
-
-  const numericCheck = (a: PackActivity): boolean => {
-    const id = a.check!.id;
-    const d = packCheckToDomain(a);
-    if (!d?.expectedRational) return false;
-    const p = parseExactNumeric(answers[id] ?? '');
-    return p.ok && rationalsEqual(p.value, { n: BigInt(d.expectedRational.n), d: BigInt(d.expectedRational.d) });
-  };
-  void numericCheck;
 
   return (
     <div className="student-body">
@@ -136,7 +64,7 @@ export function StudentPlayer({ pack, onResult }: { pack: StudentPack; onResult?
           ))}
           {current.promptText && <p style={{ whiteSpace: 'pre-wrap' }}>{current.promptText}</p>}
           {current.requiresTeacher && <div className="issue">This step needs your teacher. Ask when you are back in class.</div>}
-          {current.check && domainCheck && (
+          {current.check && (
             <div>
               <p><strong>{current.check.prompt}</strong></p>
               {current.check.type === 'SINGLE_CHOICE' && (
@@ -144,7 +72,7 @@ export function StudentPlayer({ pack, onResult }: { pack: StudentPack; onResult?
                   {current.check.options?.map((o) => (
                     <label key={o.id} className="check-option">
                       <input type="radio" name={`choice-${current.id}`} checked={answers[current.id] === o.id}
-                        onChange={() => setAnswers((a) => ({ ...a, [current.id]: o.id }))} />
+                        onChange={() => dispatch({ type: 'answer', id: current.id, value: o.id })} />
                       {o.label}
                     </label>
                   ))}
@@ -167,14 +95,14 @@ export function StudentPlayer({ pack, onResult }: { pack: StudentPack; onResult?
                         onClick={() => {
                           const arr = [...(order[current.id] ?? current.check!.items!.map((i) => i.id))];
                           [arr[pos - 1], arr[pos]] = [arr[pos]!, arr[pos - 1]!];
-                          setOrder((o) => ({ ...o, [current.id]: arr }));
+                          dispatch({ type: 'order', id: current.id, ids: arr });
                         }}>Up</button>{' '}
                       <button type="button" className="secondary" aria-label={`Move ${current.check!.items?.find((i) => i.id === itemId)?.label} down`}
                         disabled={pos === (order[current.id]?.length ?? current.check!.items!.length) - 1}
                         onClick={() => {
                           const arr = [...(order[current.id] ?? current.check!.items!.map((i) => i.id))];
                           [arr[pos + 1], arr[pos]] = [arr[pos]!, arr[pos + 1]!];
-                          setOrder((o) => ({ ...o, [current.id]: arr }));
+                          dispatch({ type: 'order', id: current.id, ids: arr });
                         }}>Down</button>
                     </span>
                   ))}
@@ -184,21 +112,21 @@ export function StudentPlayer({ pack, onResult }: { pack: StudentPack; onResult?
                 <div>
                   <label htmlFor={`num-${current.id}`}>Your answer (integer, decimal with a dot, or fraction)</label>
                   <input id={`num-${current.id}`} inputMode="text" value={answers[current.id] ?? ''}
-                    onChange={(e) => setAnswers((a) => ({ ...a, [current.id]: e.target.value }))} />
+                    onChange={(e) => dispatch({ type: 'answer', id: current.id, value: e.target.value })} />
                 </div>
               )}
               {current.check.type === 'HUMAN_CHECK' && (
                 <div>
-                  <button type="button" className="secondary" onClick={() => setAct(current.id, { visited: true, check: { ...emptyCheckProgress(current.check!.id), humanState: 'tried' } })}>I tried this</button>{' '}
-                  <button type="button" className="secondary" onClick={() => setAct(current.id, { visited: false, skipped: false, help: true, check: { ...emptyCheckProgress(current.check!.id), humanState: 'needs_help' } })}>I need some help</button>
+                  <button type="button" className="secondary" onClick={() => dispatch({ type: 'human', state: 'tried' })}>I tried this</button>{' '}
+                  <button type="button" className="secondary" onClick={() => dispatch({ type: 'human', state: 'needs_help' })}>I need some help</button>
                   <p className="hint">Your teacher will talk through this with you. Nothing is scored here.</p>
                 </div>
               )}
               {current.check.type !== 'HUMAN_CHECK' && (
                 <p style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" onClick={submit}>Check my answer</button>
-                  {current.check.hint && <button type="button" className="secondary" onClick={() => { setHintsUsed((h) => ({ ...h, [current.id]: true })); setFeedback((f) => ({ ...f, [current.id]: `Hint: ${current.check!.hint}` })); }}>Show hint</button>}
-                  {current.check.allowReveal && <button type="button" className="secondary" onClick={reveal}>Show practice answer</button>}
+                  <button type="button" onClick={() => dispatch({ type: 'submit' })}>Check my answer</button>
+                  {current.check.hint && <button type="button" className="secondary" onClick={() => dispatch({ type: 'hint' })}>Show hint</button>}
+                  {current.check.allowReveal && <button type="button" className="secondary" onClick={() => dispatch({ type: 'reveal' })}>Show practice answer</button>}
                 </p>
               )}
               {feedback[current.id] && <div className={(feedback[current.id] ?? '').startsWith('Matched') ? 'success-box' : 'issue'} role="status">{feedback[current.id]}</div>}
@@ -206,14 +134,14 @@ export function StudentPlayer({ pack, onResult }: { pack: StudentPack; onResult?
           )}
           {!current.check && (
             <p style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => setAct(current.id, { visited: true })}>Mark as tried</button>
-              <button type="button" className="secondary" onClick={() => setAct(current.id, { visited: false, help: true })}>I need some help</button>
+              <button type="button" onClick={() => dispatch({ type: 'markTried' })}>Mark as tried</button>
+              <button type="button" className="secondary" onClick={() => dispatch({ type: 'needHelp' })}>I need some help</button>
             </p>
           )}
           <p style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="secondary" disabled={idx === 0} onClick={() => setIdx(idx - 1)}>Previous</button>
-            <button type="button" className="secondary" disabled={idx >= activities.length - 1} onClick={() => setIdx(idx + 1)}>Next</button>
-            <button type="button" className="secondary" onClick={() => setAct(current.id, { visited: false, skipped: true })}>Skip for now</button>
+            <button type="button" className="secondary" disabled={idx === 0} onClick={() => dispatch({ type: 'goto', idx: idx - 1 })}>Previous</button>
+            <button type="button" className="secondary" disabled={idx >= activities.length - 1} onClick={() => dispatch({ type: 'goto', idx: idx + 1 })}>Next</button>
+            <button type="button" className="secondary" onClick={() => dispatch({ type: 'skip' })}>Skip for now</button>
           </p>
           <p className="hint" aria-live="polite">{tried} of {activities.length} activities tried ({activities.filter((a) => a.required && progress[a.id]?.visited).length} of {requiredTotal} required). Estimates are guides, not countdowns.</p>
         </article>

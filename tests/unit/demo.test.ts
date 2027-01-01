@@ -81,7 +81,7 @@ describe('demo packages (§13)', () => {
     const progress = [{
       activityId: first.id, visited: true, skipped: false, help: false,
     }];
-    const result = await buildResult(pack, progress as never, '0.1.0', 'result_demo_1');
+    const result = await buildResult(pack, progress as never, '0.2.0', 'result_demo_1');
     const parsed = await parseAndVerifyResult(JSON.stringify(result));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {

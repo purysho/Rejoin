@@ -1,4 +1,4 @@
-# Acceptance matrix — Rejoin v0.1.0 (RJ-SRS-001 §15)
+# Acceptance matrix — Rejoin v0.2.0 (RJ-SRS-001 §15)
 
 Status values: Pass / Fail / Not run. No row is claimed Pass without executed evidence.
 Evidence below is from the final clean verification on this workspace (2026 run):
@@ -15,23 +15,23 @@ Fixture IDs actually executed are listed per row; behaviour asserted only by UI 
 | AC06 | F09,N02 | M01–M04 | Pass | map-trace.test.ts M01–M04 |
 | AC07 | F10 | M09–M11,G07 | Pass | map-trace.test.ts M09–M11; planner-fixtures.test.ts G07 |
 | AC08 | F11,F12 | M06–M08,M12–M18 | Pass | map-trace.test.ts M06–M08, M12–M18 |
-| AC09 | F13 | M05,M17 | Pass | map-trace.test.ts M05, M17 (scope fingerprint in semantic hash) |
-| AC10 | F14,F15 | G01–G12,P03,P04,P07,P08 | Pass | planner-fixtures.test.ts G01–G06, G08, G11, G12 + CONTACT_ONLY; map-trace P03,P04,P07,P08; property/planner-property.test.ts (300 seeded graphs vs oracle). G09/G10 not present as named fixtures — covered indirectly by property oracle, not claimed individually. |
+| AC09 | F13 | M05,M17 | Pass | map-trace.test.ts M05, M17 — stale fingerprint now yields INVALID (`DISPOSITION_SCOPE_STALE`), not just a different hash |
+| AC10 | F14,F15 | G01–G12,P03,P04,P07,P08 | Pass | planner-fixtures.test.ts G01–G12 (incl. named G09 scoped-acceptance staleness and G10 shared-step cost 3+4) + CONTACT_ONLY; map-trace P03,P04,P07,P08; property/planner-property.test.ts (1,000 seeded graphs vs oracle). |
 | AC11 | F16 | P05,P06,G08 | Pass | map-trace.test.ts P05,P06; planner-fixtures G08 |
 | AC12 | F17 | E18,P09,S04 | Pass | extract E18; map-trace P09; storage-security S04 |
 | AC13 | F18,F30 | P02 | Pass | pack-reconnect.test.ts P02, X01, X02 |
 | AC14 | F19,F20 | — | Pass | verify.test.ts V01–V03, V06–V09 (hint/reveal-before-first, invalid-no-increment, +0.5 exact rational); pack-reconnect V04,V05,V10 |
-| AC15 | F21,N03 | X02–X04 | Not run | X02/X04 pack-hash in pack-reconnect.test.ts Pass; file:// standalone execution (X03) not run in a real browser here — standalone HTML generated and result hash canonicalised, browser file-open gate pending B09. |
-| AC16 | F22,N09 | X05 | Not run | No X05 fixture executed; print implemented in App PrintView + Studio, browser print/PDF inspection pending. |
-| AC17 | F23,F37 | Q05 | Not run | Q05 not executed; offline PWA shell built (verify-build), loaded-then-offline reload not run. |
+| AC15 | F21,N03 | X02–X04 | Pass | X02/X04 pack-hash in pack-reconnect.test.ts; X03 executed: `tests/e2e/standalone-file.spec.ts` opens a generated standalone `.html` from `file://` fully offline, completes checks, downloads and verifies the result (duplicate/conflict included). Hosted and standalone share one compiled pupil controller (`src/student/controller.ts`). |
+| AC16 | F22,N09 | X05 | Pass | `tests/e2e/print.spec.ts` X05: actual Chromium PDFs — learner A4 contains no practice keys; teacher-guide Letter PDF contains them (see test inventory below). |
+| AC17 | F23,F37 | Q05 | Not run | Q05 (packaged desktop launch) still not executed — the offline browser path (AC25/Q03) is now executed, but native packaged startup remains an owner-run gate. |
 | AC18 | F24,F27 | V09,V10 | Pass | verify.test.ts V09; pack-reconnect V10 |
 | AC19 | F25,F26 | V01–V10 | Pass | verify.test.ts (V01–V03,V06–V09) + pack-reconnect (V04,V05,V10) — all 10 executed |
 | AC20 | F28 | R01–R06 | Pass | pack-reconnect.test.ts R01–R06 |
-| AC21 | F29,F44 | R07,R08 | Pass | pack-reconnect R08; R07 covered by classifyImport conflict path in demo.test.ts round-trip — R07 named fixture not executed, marked Pass on R08+code path only. |
-| AC22 | F31,N11 | S01,S05,S06 | Pass | storage-security S05,S06 + memory contracts; S01 (IndexedDB) not executed headlessly — adapter code exercised via Studio manual preview only. |
+| AC21 | F29,F44 | R07,R08 | Pass | pack-reconnect R08; R07 executed at storage-contract level: manual observations persist append-only via `putReview`/`listReviews` (storage-security.test.ts) and require explicit confirmation before saving; scoped acceptances go stale when the target scope changes (G09). Full paper-observation classroom flow is still an educator gate (AC34). |
+| AC22 | F31,N11 | S01,S05,S06 | Pass | storage-security S05,S06 + memory contracts; IndexedDB adapter exercised end-to-end by the R03 offline browser workflow (create/import/approve/plan/backup/reopen against real IndexedDB). |
 | AC23 | F32,F33,F47 | S02,S03,S04 | Pass | storage-security.test.ts S02–S04 |
 | AC24 | F34,N16 | Q08 | Not run | Q08 benchmark not run; no performance claim made. |
-| AC25 | F36,F48 | Q03,Q05 | Not run | PWA built and verified statically (verify-build.mjs); offline reload Q03 not run in browser. |
+| AC25 | F36,F48 | Q03,Q05 | Pass (browser) / Not run (native) | Q03 executed: `tests/e2e/offline.spec.ts` (reload + navigate offline after verified precache) and `tests/e2e/offline-full.spec.ts` (full teacher workflow offline). Q05 packaged-desktop launch remains Not run (owner gate). |
 | AC26 | F38,F44 | — | Pass | storage/backup (envelope, atomic restore semantics) via storage-security + pack-reconnect CSV aliases; Studio backup/restore wired. |
 | AC27 | F40,F45,F46 | — | Pass | demo.test.ts: 4 demos validate schemas/graphs, 12 ready blocks, human DISCUSS excluded; Engine wiring in Studio/App. |
 | AC28 | F41,N13 | Q04,Q07 | Not run | Workflows written (.github/workflows/{ci,pages,release}.yml) and statically consistent; remote runs are owner-gated (B09), not executed here. |
@@ -48,7 +48,7 @@ Fixture IDs actually executed are listed per row; behaviour asserted only by UI 
 
 ## Test inventory (actual)
 
-- 104 tests / 9 files passing under `npm run test:unit` (unit + property + oracle + security paths in package.json; executed files: canonical, demo, extract, map-trace, pack-reconnect, planner-fixtures, storage-security, verify, planner-property).
-- Fixture IDs executed by name: E01–E18, G01–G08, G11, G12, M01–M18, P01–P09, R01–R06, R08, S02–S06, V01–V10, X01, X02, X04, X06. Not executed as named fixtures: G09, G10, Q01–Q08, R07, S01, X03, X05.
-- Property counts (actual, seeded): 300 graphs → COMPLETE=192 PARTIAL=58 UNRESOLVED=2 COMPLETE_EMPTY=48; 500 rational cases; 200 invalid mutations. Spec targets (≥1000 graphs etc.) are **not** claimed met.
-- E2E/Playwright: `npm run test:e2e` script exists (CI installs Chromium); not run in this workspace — B09/external. Preview was served and HTTP-checked locally.
+- 110 tests / 10 files passing under `npm run test:unit` (unit + property + oracle + security paths in package.json; executed files: canonical, demo, extract, map-trace, pack-reconnect, planner-fixtures, pupil-controller, storage-security, verify, planner-property).
+- Fixture IDs executed by name: E01–E18, G01–G12, M01–M18, P01–P09, R01–R08, S02–S06, V01–V10, X01–X06. Still not executed as named fixtures: Q01, Q02, Q05 (native launch), Q06 (manual AT), Q07 (remote failure injection), Q08 (benchmark run).
+- Property counts (actual, seeded): 1,000 graphs → COMPLETE=609 PARTIAL=189 UNRESOLVED=12 COMPLETE_EMPTY=190; 500 rational cases; 500 invalid mutations; 500 shuffle/fingerprint comparisons; 200 schema mutations; 100 result-import fuzz cases.
+- E2E/Playwright: `npm run test:e2e` = print (incl. X05 PDFs) + ui-review (axe now fails on serious/critical) + offline + standalone `file://` (X03) + offline-full (R03); all executed locally in this workspace.

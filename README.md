@@ -4,12 +4,12 @@
 
 ![Rejoin home](docs/screenshots/01-home.png)
 
-- **Download v0.1.0 below** (Windows, Linux, Web ZIP published; split macOS DMGs follow in the next release — see Install). **Web app:** https://purysho.github.io/Rejoin/ once the owner has run *Deploy GitHub Pages* (Settings → Pages source = GitHub Actions; see `docs/GITHUB_SETUP.md`). No account, no internet needed after first load — the service worker precaches the shell, CSS, JS and manifest, and a real offline Playwright test proves reload + navigation with no network.
+- **Download v0.2.0 below** once the owner publishes the release (split macOS DMGs included; v0.1.0 had a single architecture-ambiguous DMG — see Install). **Web app:** https://purysho.github.io/Rejoin/ (live; owner runs *Deploy GitHub Pages* after pushing). No account, no internet needed after first load — the service worker precaches the shell, CSS, JS and manifest, and real offline Playwright tests prove reload, navigation and a full create → import → plan → backup workflow with no network.
 - **No upload, ever:** packs, lessons and pupil results stay on your device. A pupil pack is a single self-contained `.html` file that opens on its own.
 
 Rejoin is a local-first catch-up pack builder for teachers. A returning pupil missed Tuesday's lesson and faces a new activity on Wednesday. Rejoin helps the teacher prepare a short, focused practice pack covering only the recorded prerequisites that pupil actually needs — not a recreation of every missed lesson.
 
-> **Status: v0.1.0 technical preview.** Illustrative demo content; educator review is pending before real classroom use. Nothing here has been validated with real pupils yet.
+> **Status: v0.2.0 technical preview.** Illustrative demo content; educator review is pending before real classroom use. Nothing here has been validated with real pupils yet.
 
 ## How it works
 
@@ -41,17 +41,17 @@ More: [Evidence & review](docs/screenshots/06-studio-evidence.png) · [Print](do
 [![Download for macOS Intel](https://img.shields.io/badge/macOS_Intel-x64.dmg-0C4A38?style=for-the-badge&logo=apple)](https://github.com/purysho/Rejoin/releases/latest/download/Rejoin-macOS-x64.dmg)
 [![Download for Linux](https://img.shields.io/badge/Download_for_Linux-.AppImage-C07F2E?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/purysho/Rejoin/releases/latest/download/Rejoin-Linux.AppImage)
 
-**v0.1.0 is published** (full release, not a prerelease): Windows, Linux, Web ZIP and `SHA256SUMS.txt` are live at the links above. The v0.1.0 macOS DMG was a single `Rejoin-macOS.dmg` whose architecture is ambiguous (the builder wrote both arches to one filename) — **do not rely on it**; the split `Rejoin-macOS-arm64.dmg` / `Rejoin-macOS-x64.dmg` installers ship with the next release. Desktop builds are unsigned (your OS may warn) in this preview; check every download against `SHA256SUMS.txt` in the release. Installers have **not** been independently installed/launched by the maintainers yet — build/test reports welcome.
+**v0.1.0 was published** (full release): Windows, Linux, Web ZIP and `SHA256SUMS.txt`. Its single `Rejoin-macOS.dmg` was architecture-ambiguous — **do not rely on it**. **v0.2.0** (in preparation) ships the split `Rejoin-macOS-arm64.dmg` / `Rejoin-macOS-x64.dmg` installers; until the owner publishes it, the `releases/latest` links above resolve to v0.1.0 assets where they exist (the split macOS links will 404 until v0.2.0). Desktop builds are unsigned (your OS may warn) in this preview; check every download against `SHA256SUMS.txt` in the release. Installers have **not** been independently installed/launched by the maintainers yet — build/test reports welcome.
 
 ## Install
 
-Platform support: Windows 10/11 (x64), macOS (Apple Silicon `arm64` and Intel `x64` DMGs from the next release; v0.1.0's single DMG is architecture-ambiguous — see above), Linux (x64 AppImage), and any modern evergreen browser (web PWA after first load).
+Platform support: Windows 10/11 (x64), macOS (Apple Silicon `arm64` and Intel `x64` DMGs from v0.2.0; v0.1.0's single DMG is architecture-ambiguous — see above), Linux (x64 AppImage), and any modern evergreen browser (web PWA after first load).
 
-- **Windows:** ✅ Published v0.1.0 — `Rejoin-Windows-Setup.exe`
-- **macOS:** ⚠️ v0.1.0 single DMG (arch ambiguous); split installers `Rejoin-macOS-arm64.dmg` / `Rejoin-macOS-x64.dmg` in the next release
-- **Linux:** ✅ Published v0.1.0 — `Rejoin-Linux.AppImage`
-- **Web:** GitHub Pages deployment is owner-run (Settings → Pages source = GitHub Actions, then Actions → *Deploy GitHub Pages* → Run workflow)
-- **Offline web ZIP:** ✅ Published v0.1.0 — `Rejoin-Web.zip` (serve with any static host; see *Self-hosting* below)
+- **Windows:** ✅ Published v0.1.0; v0.2.0 in preparation — `Rejoin-Windows-Setup.exe`
+- **macOS:** ⚠️ v0.1.0 single DMG (arch ambiguous — do not use); split `Rejoin-macOS-arm64.dmg` / `Rejoin-macOS-x64.dmg` arrive with v0.2.0
+- **Linux:** ✅ Published v0.1.0; v0.2.0 in preparation — `Rejoin-Linux.AppImage`
+- **Web:** ✅ Live at https://purysho.github.io/Rejoin/ (owner re-runs *Deploy GitHub Pages* after each push; Settings → Pages source = GitHub Actions)
+- **Offline web ZIP:** ✅ Published v0.1.0; v0.2.0 in preparation — `Rejoin-Web.zip` (serve with any static host; see *Self-hosting* below)
 
 Desktop installers are unsigned in this preview: your OS may show a security prompt. Do not bypass platform warnings with workarounds — use the browser/web version if a prompt blocks you.
 

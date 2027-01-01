@@ -30,4 +30,7 @@ export interface StorageAdapter {
   getSetting(key: string): Promise<string | null>;
   setSetting(key: string, value: string): Promise<void>;
   estimate(): Promise<{ usage?: number | undefined; quota?: number | undefined }>;
+  /** Append-only teacher reviews (manual observations, scoped acceptances). Stored under `reviews`. */
+  putReview?(projectId: string, reviewId: string, value: unknown): Promise<void>;
+  listReviews?(projectId: string): Promise<unknown[]>;
 }
