@@ -1,0 +1,51 @@
+{
+  "name": "rejoin",
+  "version": "0.1.0",
+  "description": "Rejoin — Miss the lesson, not the next one. Local-first catch-up pack builder (technical preview).",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
+    "lint": "eslint . --max-warnings=0",
+    "test:unit": "vitest run tests/unit tests/property tests/oracle tests/security",
+    "test:property": "vitest run tests/property",
+    "test:security": "vitest run tests/security",
+    "test:e2e": "playwright test tests/e2e/print.spec.ts && playwright test tests/e2e/ui-review.spec.ts",
+    "build:web": "tsc --noEmit -p tsconfig.app.json && vite build",
+    "build:student": "node scripts/build-student.mjs",
+    "build:static": "node scripts/build-static.mjs",
+    "verify": "npm run typecheck && npm run lint && npm run test:unit && npm run build:student && node scripts/verify-build.mjs",
+    "verify:artifacts": "node scripts/packaging-checks.mjs",
+    "build:desktop": "node scripts/build-desktop.mjs",
+    "test:desktop-smoke": "node scripts/desktop-smoke.mjs",
+    "test:print": "playwright test tests/e2e/print.spec.ts"
+  },
+  "dependencies": {
+    "pdfjs-dist": "5.3.31",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "24.0.3",
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.6",
+    "@vitejs/plugin-react": "5.0.0",
+    "axe-core": "^4.14.1",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
+    "eslint": "9.30.0",
+    "fast-check": "4.1.1",
+    "rea-agents": "^7.2.0",
+    "typescript": "5.8.3",
+    "typescript-eslint": "8.35.1",
+    "vite": "7.0.0",
+    "vitest": "3.2.4"
+  }
+}

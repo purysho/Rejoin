@@ -1,0 +1,38 @@
+export const WARNING_TEXT: Record<string, { meaning: string; remedy: string }> = {
+  INPUT_TOO_LARGE: { meaning: 'File is larger than the supported limit.', remedy: 'Use a smaller file, or paste the text you need.' },
+  FORMAT_UNSUPPORTED: { meaning: 'This file format is not supported.', remedy: 'Export as PDF with selectable text, PPTX, or plain text.' },
+  SIGNATURE_MISMATCH: { meaning: 'The file contents do not match its extension.', remedy: 'Check the file is really a PDF, PPTX or text file, then try again.' },
+  INVALID_UTF8: { meaning: 'The file is not valid UTF-8 text.', remedy: 'Re-save as UTF-8 plain text, or paste the text.' },
+  EMPTY_TEXT: { meaning: 'No readable text was found in this material.', remedy: 'Paste your own explanation, or plan a human support step.' },
+  ARCHIVE_LIMIT: { meaning: 'The package is too large or has too many parts to open safely.', remedy: 'Use a smaller file with fewer slides/pages.' },
+  ARCHIVE_PATH: { meaning: 'The package contains an unsafe file path.', remedy: 'Re-save the file from PowerPoint, then try again.' },
+  ARCHIVE_DUP: { meaning: 'The package contains a duplicate part.', remedy: 'Re-save the file, then try again.' },
+  CRC_FAIL: { meaning: 'Part of the file is damaged.', remedy: 'Re-save or re-export the file, then try again.' },
+  XML_UNSAFE: { meaning: 'The file contains unsafe XML features.', remedy: 'Re-save the file from PowerPoint, then try again.' },
+  REL_EXTERNAL: { meaning: 'The file links to something outside itself.', remedy: 'External content is ignored; check excerpts against the original.' },
+  REL_INVALID: { meaning: 'An internal link in the file is broken.', remedy: 'Re-save the file, then try again.' },
+  MACRO_UNSUPPORTED: { meaning: 'Macro-enabled files are not supported.', remedy: 'Save as a standard .pptx without macros.' },
+  FILE_ENCRYPTED: { meaning: 'The document is password-protected.', remedy: 'Provide an unencrypted copy you are authorised to use. Rejoin never asks for passwords.' },
+  PDF_LAYOUT_REVIEW: { meaning: 'Text order may not match the reading order.', remedy: 'Compare the exact excerpt with the original before approving.' },
+  PPTX_LAYOUT_REVIEW: { meaning: 'Text order may not match how the slide reads.', remedy: 'Compare the exact excerpt with the original before approving.' },
+  PDF_NO_TEXT: { meaning: 'This page has no selectable text (often a scan or image).', remedy: 'Paste your own explanation, or plan a human support step.' },
+  PPTX_NO_TEXT: { meaning: 'This slide has no extractable text.', remedy: 'Paste your own explanation, or plan a human support step.' },
+  HIDDEN_SLIDE: { meaning: 'This slide is hidden in the presentation.', remedy: 'Hidden slides are not used. Paste text yourself if needed.' },
+  COMPLEX_LAYOUT: { meaning: 'The layout is complex; extraction order is uncertain.', remedy: 'Check the excerpt against the original carefully.' },
+  POSSIBLE_MISSING_VISUAL: { meaning: 'This page/slide may contain a visual that was not captured.', remedy: 'Confirm the excerpt is sufficient alone, add your own explanation, or plan human support.' },
+  VISUAL_COMPLETENESS_UNKNOWN: { meaning: 'Rejoin did not check whether visuals are missing.', remedy: 'Confirm the excerpt is sufficient, or add an explanation / human step.' },
+  TABLE_TEXT_REVIEW: { meaning: 'Table structure may be simplified.', remedy: 'Check cell order against the original.' },
+  MATH_REVIEW: { meaning: 'Mathematical notation may be incomplete.', remedy: 'Check notation against the original; do not auto-assess.' },
+  MISSING_PART: { meaning: 'A required part of the file is missing.', remedy: 'Re-save the file, then try again.' },
+  UNIT_PARSE_FAIL: { meaning: 'Part of the file could not be read.', remedy: 'That unit is unavailable. Paste the text you need.' },
+  SOURCE_REVISED: { meaning: 'The source changed after approval.', remedy: 'Review and approve the excerpt again.' },
+  EXCERPT_STALE: { meaning: 'This excerpt no longer matches its source.', remedy: 'Approve it again from the current source.' },
+  CANCELLED: { meaning: 'Import was cancelled.', remedy: 'Nothing was saved. Try again when ready.' },
+  TIMEOUT: { meaning: 'Reading the file took too long.', remedy: 'Try a smaller file, or paste the text.' },
+  STORAGE_LIMIT: { meaning: 'There is not enough local storage for this material.', remedy: 'Remove old projects or export a backup, then try again.' },
+  SPLIT_LONG_UNIT: { meaning: 'A long section was split at a line break.', remedy: 'Check the excerpt boundaries against the original.' },
+};
+
+export function warningText(code: string): { meaning: string; remedy: string } {
+  return WARNING_TEXT[code] ?? { meaning: 'Something needs your review.', remedy: 'Check this material against the original.' };
+}

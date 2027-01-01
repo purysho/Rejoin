@@ -1,0 +1,143 @@
+name: Build Desktop App
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish a GitHub release (only with a matching existing vX.Y.Z tag)'
+        type: boolean
+        default: false
+        required: true
+      version:
+        description: 'Exact version (must match package.json, e.g. 0.1.0)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-inputs:
+    name: Validate version inputs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Version must match package.json and semver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+        run: |
+          node -e "const v=process.argv[1]; if(!/^\d+\.\d+\.\d+$/.test(v)){console.error('version must be exact semver X.Y.Z');process.exit(1)}; const p=require('./package.json'); if(p.version!==v){console.error('version '+v+' does not match package.json '+p.version);process.exit(1)}; console.log('version ok: '+v)" "$INPUT_VERSION"
+          if [ "$PUBLISH_RELEASE" = "true" ]; then
+            git fetch --tags --depth=1
+            if ! git rev-parse -q --verify "refs/tags/v$INPUT_VERSION" >/dev/null; then echo "publish_release requires existing tag v$INPUT_VERSION pointing at this commit"; exit 1; fi
+            TAG_COMMIT="$(git rev-list -n 1 "v$INPUT_VERSION")"
+            if [ "$TAG_COMMIT" != "$GITHUB_SHA" ]; then echo "tag v$INPUT_VERSION does not point at this commit"; exit 1; fi
+          fi
+
+  build-desktop:
+    name: Build desktop (${{ matrix.os }})
+    needs: validate-inputs
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows x64
+          - os: macos-latest
+            label: macOS Apple Silicon + Intel
+          - os: ubuntu-latest
+            label: Linux x64
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d682002 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install (clean lockfile)
+        run: npm ci
+      - name: Verify
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run test:unit
+          npm run build:student
+          node scripts/verify-build.mjs
+      - name: Package desktop app (never publish from build job)
+        run: npm run build:desktop
+      - name: Desktop smoke (shell settings)
+        run: node scripts/desktop-smoke.mjs
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejoin-desktop-${{ matrix.os }}
+          path: release/
+          if-no-files-found: error
+
+  assemble:
+    name: Assemble web ZIP and checksums
+    needs: build-desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d682002 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install (clean lockfile)
+        run: npm ci
+      - name: Build static web ZIP
+        run: npm run build:static
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-download
+          merge-multiple: true
+      - name: Verify expected asset names and write SHA256SUMS.txt
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          ls -R release-download || true
+          mkdir -p release-assets
+          cp Rejoin-Web.zip release-assets/
+          if [ -f "release-download/Rejoin-Windows-Setup.exe" ]; then cp "release-download/Rejoin-Windows-Setup.exe" release-assets/; fi
+          if [ -f "release-download/Rejoin-macOS.dmg" ]; then cp "release-download/Rejoin-macOS.dmg" release-assets/; fi
+          if [ -f "release-download/Rejoin-Linux.AppImage" ]; then cp "release-download/Rejoin-Linux.AppImage" release-assets/; fi
+          # fail loudly rather than publishing a partial release
+          for f in Rejoin-Windows-Setup.exe Rejoin-macOS.dmg Rejoin-Linux.AppImage Rejoin-Web.zip; do test -f "release-assets/$f" || { echo "missing expected asset $f"; exit 1; }; done
+          cd release-assets && sha256sum $(ls | sort) > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rejoin-release-assets
+          path: release-assets/
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release (explicit opt-in only)
+    needs: assemble
+    if: ${{ inputs.publish_release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rejoin-release-assets
+          path: release-assets
+      - name: Create or update prerelease with exact tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          TAG="v$INPUT_VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to clobber non-identical assets."
+            exit 1
+          fi
+          gh release create "$TAG" release-assets/* --title "Rejoin v$INPUT_VERSION (technical preview)" --prerelease --notes "Rejoin v$INPUT_VERSION technical preview. Local-first catch-up pack builder. See README for unsigned-build and platform notes."

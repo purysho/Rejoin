@@ -1,0 +1,39 @@
+appId: app.rejoin.teacher
+productName: Rejoin
+icon: build/icon.png
+files:
+  - desktop/**
+  - dist/**
+  - package.json
+copyright: Copyright (c) 2026 Rejoin contributors
+directories:
+  output: release
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: Rejoin-Windows-Setup.${ext}
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+mac:
+  category: public.app-category.education
+  hardenedRuntime: true
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  artifactName: Rejoin-macOS.${ext}
+dmg:
+  title: Reinstall Rejoin
+linux:
+  category: Education
+  target:
+    - target: AppImage
+      arch: [x64]
+  artifactName: Rejoin-Linux.${ext}
+publish:
+  provider: github
+  owner: purysho
+  repo: Rejoin

@@ -1,0 +1,11 @@
+{
+  "name": "rejoin-desktop-launcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Rejoin desktop launcher (Electron main process). The app itself is the static web build in ../dist.",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron ."
+  }
+}
