@@ -2,7 +2,7 @@
 
 **Miss the lesson, not the next one.**
 
-![Rejoin — teacher studio](docs/assets/rejoin-hero.png)
+![Rejoin home](docs/screenshots/01-home.png)
 
 - **Live web app:** https://purysho.github.io/Rejoin/ *(deploy via Actions → Deploy GitHub Pages → Run workflow; see `GITHUB_SETUP.md` given)*. No account, no internet needed after first load — the app precaches its shell and works offline.
 - **No upload, ever:** packs, lessons and pupil results stay on your device. A pupil pack is a single self-contained `.html` file that opens on its own.
@@ -19,6 +19,20 @@ Rejoin is a local-first catch-up pack builder for teachers. A returning pupil mi
 4. Export a self-contained practice file (or print), and review the small result file the pupil returns.
 
 Rejoin runs entirely on this device. There is no account, no tracking and no network needed after the app has loaded. Practice files are **not secure assessments** — the practice keys are inside them by design, and Rejoin says so wherever a pupil starts a check.
+
+## Screenshots
+
+Genuine captures from the Playwright suite, using the shipped illustrative examples.
+
+| Projects | Studio — Materials | Studio — Lessons & objectives |
+| --- | --- | --- |
+| ![Projects](docs/screenshots/02-projects.png) | ![Studio Materials](docs/screenshots/03-studio-materials.png) | ![Studio Lessons and objectives](docs/screenshots/04-studio-lessons.png) |
+
+| Studio — Plan & pack | Pupil practice | Pupil help & feedback |
+| --- | --- | --- |
+| ![Studio Plan and pack](docs/screenshots/05-studio-plan.png) | ![Student practice](docs/screenshots/07-student-practice.png) | ![Student hint](docs/screenshots/08-student-hint.png) |
+
+More: [Evidence & review](docs/screenshots/06-studio-evidence.png) · [Print](docs/screenshots/09-print.png) · [Help & settings](docs/screenshots/10-help.png) · [Mobile practice](docs/screenshots/11-mobile-student.png) · [Mobile home](docs/screenshots/12-mobile-home.png)
 
 ## Download (desktop — one-click installers)
 
