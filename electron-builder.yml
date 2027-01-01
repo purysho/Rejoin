@@ -21,10 +21,14 @@ nsis:
 mac:
   category: public.app-category.education
   hardenedRuntime: true
+  # One arch per artifactName: builder expands ${arch} (arm64 | x64), so the
+  # two DMGs are distinctly named and can never overwrite each other.
   target:
     - target: dmg
-      arch: [arm64, x64]
-  artifactName: Rejoin-macOS.${ext}
+      arch: [arm64]
+    - target: dmg
+      arch: [x64]
+  artifactName: Rejoin-macOS-${arch}.${ext}
 dmg:
   title: Reinstall Rejoin
 linux:

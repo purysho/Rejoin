@@ -14,7 +14,7 @@
  * complete .html per pack). This template is the file://-openable shell
  * with a placeholder payload that shows a readable corruption notice.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +41,32 @@ const html = `<!doctype html>
 
 mkdirSync(dist, { recursive: true });
 writeFileSync(join(dist, 'student-template.html'), html, 'utf8');
+
+/* Offline precache manifest: replace the __PRECACHE_URLS__ placeholder in the
+ * copied service worker with the exact built-asset list for this scope, so a
+ * first-load-then-offline visit serves shell + CSS + JS (incl. lazy PDF
+ * chunks) with no network. Relative './…' paths keep any base path working. */
+const swPath = join(dist, 'service-worker.js');
+if (existsSync(swPath)) {
+  const sw = readFileSync(swPath, 'utf8');
+  // Target ONLY the assignment line: the header comment also mentions the
+  // placeholder, and a naive first-match replace would land in the comment.
+  const needle = 'const PRECACHE = __PRECACHE_URLS__;';
+  if (!sw.includes(needle)) {
+    console.error('build-student: service-worker.js template placeholder missing');
+    process.exit(1);
+  }
+  const urls = ['./', './index.html', './manifest.webmanifest', './student-template.html'];
+  for (const dir of ['assets']) {
+    const abs = join(dist, dir);
+    if (!existsSync(abs)) continue;
+    for (const name of readdirSync(abs).sort()) {
+      if (/\.(js|css|mjs|wasm)$/.test(name)) urls.push(`./${dir}/${name}`);
+    }
+  }
+  writeFileSync(swPath, sw.replace(needle, `const PRECACHE = ${JSON.stringify(urls)};`), 'utf8');
+  console.log(`build-student: service worker precaches ${urls.length} URLs`);
+}
 const size = Buffer.byteLength(html, 'utf8');
 console.log(`build-student: wrote dist/student-template.html (${size} bytes)`);
 if (size > 512 * 1024) { console.error('build-student: template exceeds 512 KiB budget'); process.exit(1); }

@@ -16,7 +16,7 @@ createRoot(el).render(
  * serves assets locally and does not need a worker). */
 if ('serviceWorker' in navigator && !(window as unknown as { rejoinDesktop?: boolean }).rejoinDesktop) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(/* @vite-ignore */ new URL('service-worker.js', import.meta.url)).catch(() => {
+    navigator.serviceWorker.register(new URL('service-worker.js', document.baseURI)).catch(() => {
       /* Offline readiness simply stays unavailable; the app still works online. */
     });
   });

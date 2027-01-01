@@ -48,7 +48,7 @@ jobs:
           - os: windows-latest
             label: Windows x64
           - os: macos-latest
-            label: macOS Apple Silicon + Intel
+            label: macOS Apple Silicon + Intel (separate DMGs)
           - os: ubuntu-latest
             label: Linux x64
     steps:
@@ -107,10 +107,11 @@ jobs:
           mkdir -p release-assets
           cp Rejoin-Web.zip release-assets/
           if [ -f "release-download/Rejoin-Windows-Setup.exe" ]; then cp "release-download/Rejoin-Windows-Setup.exe" release-assets/; fi
-          if [ -f "release-download/Rejoin-macOS.dmg" ]; then cp "release-download/Rejoin-macOS.dmg" release-assets/; fi
+          if [ -f "release-download/Rejoin-macOS-arm64.dmg" ]; then cp "release-download/Rejoin-macOS-arm64.dmg" release-assets/; fi
+          if [ -f "release-download/Rejoin-macOS-x64.dmg" ]; then cp "release-download/Rejoin-macOS-x64.dmg" release-assets/; fi
           if [ -f "release-download/Rejoin-Linux.AppImage" ]; then cp "release-download/Rejoin-Linux.AppImage" release-assets/; fi
           # fail loudly rather than publishing a partial release
-          for f in Rejoin-Windows-Setup.exe Rejoin-macOS.dmg Rejoin-Linux.AppImage Rejoin-Web.zip; do test -f "release-assets/$f" || { echo "missing expected asset $f"; exit 1; }; done
+          for f in Rejoin-Windows-Setup.exe Rejoin-macOS-arm64.dmg Rejoin-macOS-x64.dmg Rejoin-Linux.AppImage Rejoin-Web.zip; do test -f "release-assets/$f" || { echo "missing expected asset $f"; exit 1; }; done
           cd release-assets && sha256sum $(ls | sort) > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:

@@ -4,7 +4,7 @@
 
 ![Rejoin home](docs/screenshots/01-home.png)
 
-- **Live web app:** https://purysho.github.io/Rejoin/ *(deploy via Actions → Deploy GitHub Pages → Run workflow; see `GITHUB_SETUP.md` given)*. No account, no internet needed after first load — the app precaches its shell and works offline.
+- **Download v0.1.0 below** (Windows, Linux, Web ZIP published; split macOS DMGs follow in the next release — see Install). **Web app:** https://purysho.github.io/Rejoin/ once the owner has run *Deploy GitHub Pages* (Settings → Pages source = GitHub Actions; see `docs/GITHUB_SETUP.md`). No account, no internet needed after first load — the service worker precaches the shell, CSS, JS and manifest, and a real offline Playwright test proves reload + navigation with no network.
 - **No upload, ever:** packs, lessons and pupil results stay on your device. A pupil pack is a single self-contained `.html` file that opens on its own.
 
 Rejoin is a local-first catch-up pack builder for teachers. A returning pupil missed Tuesday's lesson and faces a new activity on Wednesday. Rejoin helps the teacher prepare a short, focused practice pack covering only the recorded prerequisites that pupil actually needs — not a recreation of every missed lesson.
@@ -37,22 +37,23 @@ More: [Evidence & review](docs/screenshots/06-studio-evidence.png) · [Print](do
 ## Download (desktop — one-click installers)
 
 [![Download for Windows](https://img.shields.io/badge/Download_for_Windows-.exe-14604A?style=for-the-badge&logo=windows)](https://github.com/purysho/Rejoin/releases/latest/download/Rejoin-Windows-Setup.exe)
-[![Download for macOS](https://img.shields.io/badge/Download_for_macOS-.dmg-0C4A38?style=for-the-badge&logo=apple)](https://github.com/purysho/Rejoin/releases/latest/download/Rejoin-macOS.dmg)
+[![Download for macOS Apple Silicon](https://img.shields.io/badge/macOS_Apple_Silicon-arm64.dmg-0C4A38?style=for-the-badge&logo=apple)](https://github.com/purysho/Rejoin/releases/latest/download/Rejoin-macOS-arm64.dmg)
+[![Download for macOS Intel](https://img.shields.io/badge/macOS_Intel-x64.dmg-0C4A38?style=for-the-badge&logo=apple)](https://github.com/purysho/Rejoin/releases/latest/download/Rejoin-macOS-x64.dmg)
 [![Download for Linux](https://img.shields.io/badge/Download_for_Linux-.AppImage-C07F2E?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/purysho/Rejoin/releases/latest/download/Rejoin-Linux.AppImage)
 
-**These buttons go live after the owner cuts the first tagged release (Actions → Build Desktop App, `publish_release` ✓). Until then they return GitHub's 404 — build installers any time via Actions → Build Desktop App with `publish_release` ☐ and download them from the run's artifacts.** Desktop builds are unsigned (your OS may warn) in this preview; check every download against `SHA256SUMS.txt` in the release.
+**v0.1.0 is published** (full release, not a prerelease): Windows, Linux, Web ZIP and `SHA256SUMS.txt` are live at the links above. The v0.1.0 macOS DMG was a single `Rejoin-macOS.dmg` whose architecture is ambiguous (the builder wrote both arches to one filename) — **do not rely on it**; the split `Rejoin-macOS-arm64.dmg` / `Rejoin-macOS-x64.dmg` installers ship with the next release. Desktop builds are unsigned (your OS may warn) in this preview; check every download against `SHA256SUMS.txt` in the release. Installers have **not** been independently installed/launched by the maintainers yet — build/test reports welcome.
 
 ## Install
 
-Platform support: Windows 10/11 (x64), macOS (Apple Silicon and Intel DMG when published), Linux (x64 AppImage), and any modern evergreen browser (web PWA after first load).
+Platform support: Windows 10/11 (x64), macOS (Apple Silicon `arm64` and Intel `x64` DMGs from the next release; v0.1.0's single DMG is architecture-ambiguous — see above), Linux (x64 AppImage), and any modern evergreen browser (web PWA after first load).
 
-- **Windows:** Pending — build in Actions (`Rejoin-Windows-Setup.exe`)
-- **macOS:** Pending — build in Actions (`Rejoin-macOS.dmg`)
-- **Linux:** Pending — build in Actions (`Rejoin-Linux.AppImage`)
-- **Web:** Pending — GitHub Pages deployment is owner-run (Actions → *Deploy GitHub Pages*)
-- **Offline web ZIP:** `Rejoin-Web.zip` (serve with any static host; see *Self-hosting* below)
+- **Windows:** ✅ Published v0.1.0 — `Rejoin-Windows-Setup.exe`
+- **macOS:** ⚠️ v0.1.0 single DMG (arch ambiguous); split installers `Rejoin-macOS-arm64.dmg` / `Rejoin-macOS-x64.dmg` in the next release
+- **Linux:** ✅ Published v0.1.0 — `Rejoin-Linux.AppImage`
+- **Web:** GitHub Pages deployment is owner-run (Settings → Pages source = GitHub Actions, then Actions → *Deploy GitHub Pages* → Run workflow)
+- **Offline web ZIP:** ✅ Published v0.1.0 — `Rejoin-Web.zip` (serve with any static host; see *Self-hosting* below)
 
-Desktop installers are unsigned in this preview: your OS may show a security prompt. Do not bypass platform warnings with workarounds — use the browser/web version if a prompt blocks you. Release asset links are only published once a *Build Desktop App* run with `publish_release` checked has actually uploaded them; until then they stay labelled “Pending”.
+Desktop installers are unsigned in this preview: your OS may show a security prompt. Do not bypass platform warnings with workarounds — use the browser/web version if a prompt blocks you.
 
 Integrity: releases include `SHA256SUMS.txt`. Verify a download with `sha256sum Rejoin-Windows-Setup.exe` (Linux/macOS) or `Get-FileHash` (Windows PowerShell) and compare against that file.
 
@@ -70,7 +71,7 @@ Four original illustrative projects ship built in: multi-step equations (maths),
 
 ## Self-hosting the web version
 
-`Rejoin-Web.zip` contains a static build. Serve its contents with any static file server under any base path it is configured for, or place it under `/Rejoin/` on GitHub Pages. Hash routing (`#/project/…`) means no server rewrites are required. After the first load the app precaches its shell and works offline; a standalone pupil `.html` file always opens on its own with no connection at all.
+`Rejoin-Web.zip` contains a static build. Serve its contents with any static file server under any base path it is configured for, or place it under `/Rejoin/` on GitHub Pages. Hash routing (`#/project/…`) means no server rewrites are required. After the first load the app precaches its shell, compiled CSS/JS (including lazy PDF chunks) and manifest, and works offline (proven by `tests/e2e/offline.spec.ts`); a standalone pupil `.html` file always opens on its own with no connection at all.
 
 ## Development
 
@@ -79,6 +80,8 @@ npm ci            # clean install from the pinned lockfile (Node 24)
 npm run verify    # typecheck + lint + tests + student/web builds + artifact checks
 npm run dev       # local development server
 ```
+
+**Known limits (honest):** browser tests include screenshots/rendering checks plus a genuine offline reload+navigation test — they do not by themselves prove full accessibility conformance or native-installer behaviour, and installers have not been independently installed/launched. The standalone pupil `.html` player is an **inline vanilla-JS duplicate** of the shared reducer semantics (single-file constraint); its result hashing is canonical and round-trips through the core verifier, but it is a recorded deviation from the ideal shared controller (spec §9.4).
 
 Six internal engines share versioned models: **Extract** (bounded PDF/PPTX/ZIP/XML parsing), **Map** (prerequisite graph), **Trace** (scope cut), **Recover** (deterministic planner + immutable pack export), **Verify** (exact-rational check reducer) and **Reconnect** (result verification and import classification). All functionality is free and offline; there are no paid APIs, accounts, telemetry, ads or cloud services.
 

@@ -13,7 +13,7 @@ for (const r of required) if (!existsSync(join(root, r))) issues.push(`missing $
 
 if (existsSync(join(root, 'electron-builder.yml'))) {
   const yml = readFileSync(join(root, 'electron-builder.yml'), 'utf8');
-  for (const name of ['Rejoin-Windows-Setup', 'Rejoin-macOS', 'Rejoin-Linux']) {
+  for (const name of ['Rejoin-Windows-Setup', 'Rejoin-macOS-${arch}', 'Rejoin-Linux']) {
     if (!yml.includes(name)) issues.push(`electron-builder.yml does not name ${name} artifact`);
   }
   if (/nodeIntegration:\s*true/.test(yml) || /publish:\s*\n\s*provider:\s*github/.test(yml) && false) issues.push('unsafe desktop setting');
