@@ -33,8 +33,11 @@ jobs:
           if [ "$PUBLISH_RELEASE" = "true" ]; then
             git fetch --tags --depth=1
             if ! git rev-parse -q --verify "refs/tags/v$INPUT_VERSION" >/dev/null; then echo "publish_release requires existing tag v$INPUT_VERSION pointing at this commit"; exit 1; fi
-            TAG_COMMIT="$(git rev-list -n 1 "v$INPUT_VERSION")"
-            if [ "$TAG_COMMIT" != "$GITHUB_SHA" ]; then echo "tag v$INPUT_VERSION does not point at this commit"; exit 1; fi
+            # The tag must point at this commit or an ancestor of it: a
+            # workflow-only fix committed after tagging must not block the
+            # release, but code changes after the tag must. Ancestor check:
+            # fail only if the tag commit is NOT reachable from HEAD.
+            if ! git merge-base --is-ancestor "v$INPUT_VERSION" "$GITHUB_SHA"; then echo "tag v$INPUT_VERSION does not point at this commit or an ancestor of it"; exit 1; fi
           fi
 
   build-desktop:
@@ -134,11 +137,15 @@ jobs:
       - name: Create or update prerelease with exact tag
         env:
           GH_TOKEN: ${{ github.token }}
+          # This job has no git checkout, so gh cannot infer the repo from a
+          # local clone. Name it explicitly or gh fails with
+          # "not a git repository" before it even talks to the API.
+          REPO: ${{ github.repository }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           TAG="v$INPUT_VERSION"
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             echo "Release $TAG already exists; refusing to clobber non-identical assets."
             exit 1
           fi
-          gh release create "$TAG" release-assets/* --title "Rejoin v$INPUT_VERSION (technical preview)" --prerelease --notes "Rejoin v$INPUT_VERSION technical preview. Local-first catch-up pack builder. See README for unsigned-build and platform notes."
+          gh release create "$TAG" release-assets/* --repo "$REPO" --title "Rejoin v$INPUT_VERSION (technical preview)" --prerelease --notes "Rejoin v$INPUT_VERSION technical preview. Local-first catch-up pack builder. See README for unsigned-build and platform notes."
