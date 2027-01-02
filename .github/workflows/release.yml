@@ -35,13 +35,17 @@ jobs:
         run: |
           node -e "const v=process.argv[1]; if(!/^\d+\.\d+\.\d+$/.test(v)){console.error('version must be exact semver X.Y.Z');process.exit(1)}; const p=require('./package.json'); if(p.version!==v){console.error('version '+v+' does not match package.json '+p.version);process.exit(1)}; console.log('version ok: '+v)" "$INPUT_VERSION"
           if [ "$PUBLISH_RELEASE" = "true" ]; then
-            git fetch --tags --depth=1
+            # fetch-depth: 0 above already brought ALL tags + full history.
+            # Do NOT add a shallow `git fetch --depth=1` here: it re-shallows
+            # the clone and merge-base then cannot see the ancestry (that
+            # exact mistake failed runs #7/#8 — the tag IS an ancestor).
             if ! git rev-parse -q --verify "refs/tags/v$INPUT_VERSION" >/dev/null; then echo "publish_release requires existing tag v$INPUT_VERSION pointing at this commit"; exit 1; fi
             # The tag must point at this commit or an ancestor of it: a
             # workflow-only fix committed after tagging must not block the
             # release, but code changes after the tag must. Ancestor check:
             # fail only if the tag commit is NOT reachable from HEAD.
             if ! git merge-base --is-ancestor "v$INPUT_VERSION" "$GITHUB_SHA"; then echo "tag v$INPUT_VERSION does not point at this commit or an ancestor of it"; exit 1; fi
+            echo "tag check ok: v$INPUT_VERSION is this commit or an ancestor of it"
           fi
 
   build-desktop:
