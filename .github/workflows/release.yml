@@ -24,6 +24,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          # Full history: the tag ancestor check below (merge-base
+          # --is-ancestor) cannot work in the default depth-1 shallow
+          # checkout, and fails the job instantly. Only this job needs it.
+          fetch-depth: 0
       - name: Version must match package.json and semver
         env:
           INPUT_VERSION: ${{ inputs.version }}
